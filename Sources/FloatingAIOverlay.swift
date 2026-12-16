@@ -11,8 +11,10 @@ struct FloatingAIOverlay: View {
     let historyCount: Int
     let cardOpacity: Double
     let isLowPowerMode: Bool
+    let verifyButtonLabel: String?
     let onCancel: () -> Void
     let onRetry: () -> Void
+    let onVerify: () -> Void
     let onExplainMore: () -> Void
     let onFollowUp: (String) -> Void
     let onHistoryPrev: () -> Void
@@ -536,7 +538,7 @@ struct FloatingAIOverlay: View {
                     Divider()
                         .opacity(0.35)
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         if historyCount > 1 {
                             HStack(spacing: 3) {
                                 Button(action: onHistoryPrev) {
@@ -569,6 +571,30 @@ struct FloatingAIOverlay: View {
 
                         Spacer(minLength: 4)
 
+                        if let verifyLabel = verifyButtonLabel, !entry.isError {
+                            Button(action: {
+                                Haptics.light()
+                                onVerify()
+                            }) {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "checkmark.shield.fill")
+                                        .font(.system(size: 10, weight: .semibold))
+                                    if width >= 248 {
+                                        Text(verifyLabel)
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .foregroundColor(.purple)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(Color.purple.opacity(0.14))
+                                .clipShape(Capsule())
+                            }
+                            .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.92))
+                            .accessibilityLabel("Перевірити через \(verifyLabel)")
+                        }
+
                         Button(action: {
                             Haptics.light()
                             showFollowUpInput.toggle()
@@ -580,10 +606,13 @@ struct FloatingAIOverlay: View {
                                 isFollowUpFocused = false
                             }
                         }) {
+                            let showFollowUpLabel = verifyButtonLabel == nil
+                                ? ((historyCount <= 1 && width >= 250) || entry.isDetailed || width >= 315)
+                                : (entry.isDetailed && historyCount <= 1 && width >= 270) || width >= 355
                             HStack(spacing: 3) {
                                 Image(systemName: showFollowUpInput ? "bubble.left.fill" : "bubble.left")
                                     .font(.system(size: 10, weight: .semibold))
-                                if (historyCount <= 1 && width >= 250) || entry.isDetailed || width >= 315 {
+                                if showFollowUpLabel {
                                     Text("Уточнити")
                                         .font(.system(size: 11, weight: .semibold))
                                         .lineLimit(1)
@@ -599,24 +628,30 @@ struct FloatingAIOverlay: View {
                         .accessibilityLabel("Уточнити відповідь")
 
                         if !entry.isError && !entry.isDetailed {
+                            let showExplainLabel = (verifyButtonLabel == nil && width >= 225)
+                                || (historyCount <= 1 && width >= 274)
+                                || width >= 335
                             Button(action: {
                                 Haptics.light()
                                 onExplainMore()
                             }) {
-                                HStack(spacing: 4) {
+                                HStack(spacing: 3.5) {
                                     Image(systemName: "lightbulb.fill")
                                         .font(.system(size: 10, weight: .semibold))
-                                    Text("Детальніше")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .lineLimit(1)
+                                    if showExplainLabel {
+                                        Text("Детальніше")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .lineLimit(1)
+                                    }
                                 }
                                 .foregroundColor(tint)
-                                .padding(.horizontal, 8)
+                                .padding(.horizontal, showExplainLabel ? 8 : 7)
                                 .padding(.vertical, 4)
                                 .background(tint.opacity(0.14))
                                 .clipShape(Capsule())
                             }
                             .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.92))
+                            .accessibilityLabel("Пояснити детальніше")
                         }
                     }
                     .padding(.leading, 10)

@@ -10,19 +10,16 @@ struct ContentView: View {
 
     @State private var showSettings = false
     @State private var isTopBarCollapsed = false
+    @State private var isTabStripExpanded = false
     @State private var isEditingURL = false
     @State private var urlInput = ""
     @State private var isCroppingRegion = false
     @State private var isStealthActive = false
     @State private var lastShakeAt: TimeInterval = 0
 
-    private var initialSiteURL: URL {
-        let first = aiSettings.bookmarks.first?.urlString ?? BookmarkSite.naurok.urlString
-        return URL(string: first) ?? URL(string: "https://naurok.com.ua/test/join")!
-    }
-
     var body: some View {
         let lowPower = powerMonitor.isLowPowerMode
+        let verifyTarget = aiSettings.verificationTarget(for: viewModel.currentEntry)
 
         VStack(spacing: 0) {
             if !isTopBarCollapsed {
@@ -30,7 +27,9 @@ struct ContentView: View {
                     viewModel: viewModel,
                     bookmarks: aiSettings.bookmarks,
                     isLowPowerMode: lowPower,
+                    isStealthActive: isStealthActive,
                     isEditingURL: $isEditingURL,
+                    isTabStripExpanded: $isTabStripExpanded,
                     urlInput: $urlInput,
                     onCollapse: {
                         withAnimation(powerMonitor.uiSpring) {
@@ -49,13 +48,24 @@ struct ContentView: View {
             )
 
             ZStack(alignment: .topLeading) {
-                BypassWebView(
-                    viewModel: viewModel,
-                    initialURL: initialSiteURL,
-                    pageZoomPercent: aiSettings.pageZoomPercent,
-                    bypassMode: aiSettings.bypassMode,
-                    unlockCopySelection: aiSettings.unlockCopySelection
-                )
+                // Keep all open tabs mounted so switching tabs never unloads or backgrounds the test WKWebView
+                ZStack {
+                    ForEach(viewModel.tabs) { tab in
+                        let isActive = tab.id == viewModel.activeTabID
+                        BypassWebView(
+                            viewModel: viewModel,
+                            tabID: tab.id,
+                            initialURL: tab.initialURL,
+                            pageZoomPercent: aiSettings.pageZoomPercent,
+                            bypassMode: aiSettings.bypassMode,
+                            unlockCopySelection: aiSettings.unlockCopySelection
+                        )
+                        .opacity(isActive ? 1 : 0)
+                        .allowsHitTesting(isActive)
+                        .accessibilityHidden(!isActive)
+                        .zIndex(isActive ? 1 : 0)
+                    }
+                }
 
                 FloatingAIOverlay(
                     isLoading: viewModel.isLoadingAI,
@@ -67,11 +77,17 @@ struct ContentView: View {
                     historyCount: viewModel.answerHistory.count,
                     cardOpacity: aiSettings.cardOpacity,
                     isLowPowerMode: lowPower,
+                    verifyButtonLabel: verifyTarget?.label,
                     onCancel: {
                         Haptics.light()
                         viewModel.cancelAIRequest()
                     },
                     onRetry: { triggerAIAnalysis() },
+                    onVerify: {
+                        if let configs = verifyTarget?.configs {
+                            triggerVerify(configs: configs)
+                        }
+                    },
                     onExplainMore: { triggerExplainMore() },
                     onFollowUp: { question in triggerFollowUp(question) },
                     onHistoryPrev: { viewModel.navigateHistory(delta: -1) },
@@ -179,11 +195,23 @@ struct ContentView: View {
             )
         }
         .onAppear {
-            if viewModel.webView?.url == nil {
-                viewModel.currentURL = initialSiteURL
-            }
             aiSettings.applyIdleTimerSetting()
             viewModel.checkClipboardIfNeeded()
+        }
+        .onChange(of: viewModel.activeTabID) { _ in
+            isEditingURL = false
+            isCroppingRegion = false
+        }
+        .onChange(of: viewModel.tabs.count) { count in
+            if count > 1 && !isTabStripExpanded {
+                withAnimation(powerMonitor.uiSpring) {
+                    isTabStripExpanded = true
+                }
+            } else if count <= 1 && isTabStripExpanded {
+                withAnimation(powerMonitor.uiSpring) {
+                    isTabStripExpanded = false
+                }
+            }
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
@@ -239,6 +267,16 @@ struct ContentView: View {
         isEditingURL = false
         isCroppingRegion = false
         viewModel.analyzeScreen(configs: aiSettings.requestQueue(detailed: false))
+    }
+
+    private func triggerVerify(configs: [AIRequestConfig]) {
+        Haptics.medium()
+        isEditingURL = false
+        isCroppingRegion = false
+        viewModel.verifyEntry(
+            for: viewModel.currentEntry?.id,
+            configs: configs
+        )
     }
 
     private func triggerExplainMore() {
@@ -327,7 +365,9 @@ private struct TopBrowserBar: View {
     @ObservedObject var viewModel: WebViewModel
     let bookmarks: [BookmarkSite]
     let isLowPowerMode: Bool
+    let isStealthActive: Bool
     @Binding var isEditingURL: Bool
+    @Binding var isTabStripExpanded: Bool
     @Binding var urlInput: String
     let onCollapse: () -> Void
 
@@ -339,8 +379,8 @@ private struct TopBrowserBar: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(spacing: 7) {
+            HStack(spacing: 7) {
                 addressCapsule
 
                 if isEditingURL {
@@ -352,6 +392,9 @@ private struct TopBrowserBar: View {
                     .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.94))
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else {
+                    tabCountButton
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+
                     Button(action: {
                         Haptics.light()
                         onCollapse()
@@ -372,6 +415,11 @@ private struct TopBrowserBar: View {
             if !isEditingURL {
                 quickSitesRow
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
+
+                if isTabStripExpanded {
+                    tabStripRow
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -388,11 +436,198 @@ private struct TopBrowserBar: View {
             alignment: .bottom
         )
         .animation(isLowPowerMode ? .easeOut(duration: 0.16) : .spring(response: 0.28, dampingFraction: 0.86), value: isEditingURL)
+        .animation(isLowPowerMode ? .easeOut(duration: 0.16) : .spring(response: 0.28, dampingFraction: 0.84), value: isTabStripExpanded)
+        .animation(isLowPowerMode ? .easeOut(duration: 0.16) : .spring(response: 0.26, dampingFraction: 0.84), value: viewModel.tabs.count)
+        .animation(isLowPowerMode ? .easeOut(duration: 0.16) : .spring(response: 0.24, dampingFraction: 0.86), value: viewModel.activeTabID)
         .onChange(of: isAddressFieldFocused) { focused in
             if !focused && isEditingURL {
                 isEditingURL = false
             }
         }
+    }
+
+    private var tabCountButton: some View {
+        let hasMultiple = viewModel.tabs.count > 1
+        return Button(action: {
+            Haptics.light()
+            withAnimation(isLowPowerMode ? .easeOut(duration: 0.16) : .spring(response: 0.28, dampingFraction: 0.84)) {
+                isTabStripExpanded.toggle()
+            }
+        }) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(
+                        (hasMultiple || isTabStripExpanded) ? Color.accentColor : Color.secondary,
+                        lineWidth: 1.5
+                    )
+                    .frame(width: 19, height: 19)
+
+                Text("\(viewModel.tabs.count)")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundColor((hasMultiple || isTabStripExpanded) ? .accentColor : .primary)
+            }
+            .frame(width: 34, height: 34)
+            .background(
+                (isTabStripExpanded ? Color.accentColor.opacity(0.14) : Color(uiColor: .secondarySystemFill))
+            )
+            .clipShape(Circle())
+        }
+        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.88))
+        .contextMenu {
+            if viewModel.canAddTab {
+                Button(action: {
+                    Haptics.selection()
+                    viewModel.addTab(url: URL(string: "https://www.google.com"), title: "Google")
+                }) {
+                    Label("Нова вкладка (Google)", systemImage: "magnifyingglass")
+                }
+
+                if !isStealthActive {
+                    Button(action: {
+                        Haptics.selection()
+                        viewModel.addTab(url: URL(string: "https://gemini.google.com"), title: "Gemini")
+                    }) {
+                        Label("Нова вкладка (Gemini)", systemImage: "sparkles")
+                    }
+                }
+
+                Divider()
+
+                ForEach(bookmarks) { site in
+                    Button(action: {
+                        Haptics.selection()
+                        if let url = URL(string: site.urlString) {
+                            viewModel.addTab(url: url, title: site.title)
+                        }
+                    }) {
+                        Label("Відкрити \(site.title)", systemImage: site.iconName)
+                    }
+                }
+            } else {
+                Text("Максимум \(WebViewModel.maxTabs) вкладки")
+            }
+        }
+        .accessibilityLabel("Вкладки (\(viewModel.tabs.count))")
+    }
+
+    private var tabStripRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(viewModel.tabs) { tab in
+                    tabChip(for: tab)
+                }
+
+                if viewModel.canAddTab {
+                    Button(action: {
+                        Haptics.selection()
+                        viewModel.addTab(url: URL(string: "https://www.google.com"), title: "Google")
+                    }) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 11, weight: .bold))
+                            if viewModel.tabs.count == 1 {
+                                Text("Google")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                        }
+                        .foregroundColor(.accentColor)
+                        .padding(.horizontal, viewModel.tabs.count == 1 ? 10 : 8)
+                        .frame(height: 27)
+                        .background(Color.accentColor.opacity(0.13))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.92))
+                    .accessibilityLabel("Нова вкладка Google")
+
+                    if viewModel.tabs.count == 1 && !isStealthActive {
+                        Button(action: {
+                            Haptics.selection()
+                            viewModel.addTab(url: URL(string: "https://gemini.google.com"), title: "Gemini")
+                        }) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text("Gemini")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .foregroundColor(.purple)
+                            .padding(.horizontal, 10)
+                            .frame(height: 27)
+                            .background(Color.purple.opacity(0.13))
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.92))
+                        .accessibilityLabel("Нова вкладка Gemini")
+                    }
+                }
+            }
+            .padding(.vertical, 1)
+        }
+    }
+
+    private func tabChip(for tab: BrowserTab) -> some View {
+        let isSelected = tab.id == viewModel.activeTabID
+
+        return HStack(spacing: 5) {
+            Button(action: {
+                guard !isSelected else { return }
+                Haptics.selection()
+                viewModel.selectTab(tab.id)
+            }) {
+                HStack(spacing: 5) {
+                    if tab.isLoading {
+                        ProgressView()
+                            .scaleEffect(0.58)
+                            .frame(width: 11, height: 11)
+                    } else {
+                        Circle()
+                            .fill(isSelected ? Color.accentColor : Color.secondary.opacity(0.45))
+                            .frame(width: 6, height: 6)
+                    }
+
+                    Text(tab.shortLabel)
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                        .foregroundColor(isSelected ? .primary : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: 125, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if viewModel.tabs.count > 1 {
+                Button(action: {
+                    Haptics.light()
+                    viewModel.closeTab(tab.id)
+                }) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(.secondary)
+                        .frame(width: 17, height: 17)
+                        .background(Color(uiColor: .tertiarySystemFill))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.82))
+                .accessibilityLabel("Закрити вкладку \(tab.shortLabel)")
+            }
+        }
+        .padding(.leading, 9)
+        .padding(.trailing, viewModel.tabs.count > 1 ? 5 : 9)
+        .frame(height: 27)
+        .background(
+            isSelected
+                ? Color(uiColor: .systemBackground)
+                : Color(uiColor: .secondarySystemFill)
+        )
+        .clipShape(Capsule())
+        .overlay(
+            Capsule()
+                .stroke(
+                    isSelected ? Color.accentColor.opacity(0.48) : Color.primary.opacity(0.05),
+                    lineWidth: isSelected ? 1.1 : 0.5
+                )
+        )
     }
 
     private var addressCapsule: some View {
@@ -950,6 +1185,40 @@ private struct BottomActionBar: View {
                 } label: {
                     Label("Модель: \(currentConfig.badgeText)", systemImage: "cpu")
                 }
+            }
+
+            if activeProvider == .gemini {
+                Menu {
+                    ForEach(GeminiThinkingLevel.allCases) { level in
+                        Button(action: {
+                            Haptics.selection()
+                            aiSettings.geminiThinkingLevel = level
+                        }) {
+                            Label(
+                                level.title,
+                                systemImage: aiSettings.geminiThinkingLevel == level ? "checkmark.circle.fill" : "brain"
+                            )
+                        }
+                    }
+                } label: {
+                    Label("Мислення: \(aiSettings.geminiThinkingLevel.title)", systemImage: "brain")
+                }
+            }
+
+            Menu {
+                ForEach(AIPromptProfile.allCases) { profile in
+                    Button(action: {
+                        Haptics.selection()
+                        aiSettings.promptProfile = profile
+                    }) {
+                        Label(
+                            profile.title,
+                            systemImage: aiSettings.promptProfile == profile ? "checkmark.circle.fill" : profile.iconName
+                        )
+                    }
+                }
+            } label: {
+                Label("Профіль: \(aiSettings.promptProfile.shortTitle)", systemImage: aiSettings.promptProfile.iconName)
             }
 
             Divider()

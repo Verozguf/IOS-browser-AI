@@ -45,12 +45,27 @@ final class WebViewModel: ObservableObject {
         let pageText: String?
     }
 
-    weak var webView: WKWebView?
+    private final class WeakWebViewBox {
+        weak var webView: WKWebView?
+        init(_ webView: WKWebView) {
+            self.webView = webView
+        }
+    }
+
+    static let maxTabs = 4
+
+    private var webViewBoxes: [UUID: WeakWebViewBox] = [:]
     let progressModel = WebProgressModel()
 
-    // MARK: - Browser State
-    @Published var currentURL: URL? = URL(string: BookmarkSite.naurok.urlString)
-    @Published var pageTitle: String = BookmarkSite.naurok.title
+    var webView: WKWebView? {
+        webViewBoxes[activeTabID]?.webView
+    }
+
+    // MARK: - Multi-Tab & Browser State
+    @Published var tabs: [BrowserTab]
+    @Published var activeTabID: UUID
+    @Published var currentURL: URL?
+    @Published var pageTitle: String
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var isPageLoading = false
@@ -63,7 +78,7 @@ final class WebViewModel: ObservableObject {
     @Published var isLoadingAI = false
     @Published var loadingStatusText: String = "Аналіз..."
     @Published var loadingProvider: AIProvider = .gemini
-    @Published var loadingModelBadge: String = "Gemini 3.5"
+    @Published var loadingModelBadge: String = "Hydrogen"
 
     @Published var isOverlayVisible = false
     @Published var answerHistory: [AIAnswerEntry] = []
@@ -74,6 +89,132 @@ final class WebViewModel: ObservableObject {
     private var currentTask: URLSessionDataTask?
     private var activeRequestID = UUID()
     private var snapshotCache: [UUID: CapturedPayload] = [:]
+
+    init() {
+        let initialSite: BookmarkSite
+        if let data = UserDefaults.standard.data(forKey: "browser_bookmarks_v1"),
+           let decoded = try? JSONDecoder().decode([BookmarkSite].self, from: data),
+           let first = decoded.first {
+            initialSite = first
+        } else {
+            initialSite = .naurok
+        }
+
+        let startURL = URL(string: initialSite.urlString) ?? URL(string: "https://naurok.com.ua/test/join")!
+        let firstTab = BrowserTab(initialURL: startURL, title: initialSite.title)
+        self.tabs = [firstTab]
+        self.activeTabID = firstTab.id
+        self.currentURL = startURL
+        self.pageTitle = firstTab.title
+    }
+
+    var canAddTab: Bool {
+        tabs.count < Self.maxTabs
+    }
+
+    func registerWebView(_ webView: WKWebView, for tabID: UUID) {
+        if webViewBoxes[tabID]?.webView === webView { return }
+        webViewBoxes[tabID] = WeakWebViewBox(webView)
+    }
+
+    func unregisterWebView(for tabID: UUID) {
+        webViewBoxes.removeValue(forKey: tabID)
+    }
+
+    @discardableResult
+    func addTab(url: URL? = nil, title: String? = nil) -> BrowserTab? {
+        guard tabs.count < Self.maxTabs else { return nil }
+        let targetURL = url ?? URL(string: "https://www.google.com")!
+        let tabTitle = title ?? (url == nil ? "Google" : nil)
+        let newTab = BrowserTab(initialURL: targetURL, title: tabTitle)
+        tabs.append(newTab)
+        selectTab(newTab.id)
+        return newTab
+    }
+
+    func selectTab(_ tabID: UUID) {
+        guard let tab = tabs.first(where: { $0.id == tabID }) else { return }
+        activeTabID = tabID
+        clipboardSuggestion = nil
+
+        if let activeWV = webViewBoxes[tabID]?.webView {
+            currentURL = activeWV.url ?? tab.url ?? tab.initialURL
+            let liveTitle = activeWV.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            pageTitle = liveTitle.isEmpty ? tab.title : liveTitle
+            canGoBack = activeWV.canGoBack
+            canGoForward = activeWV.canGoForward
+            isPageLoading = activeWV.isLoading
+            progressModel.update(progress: activeWV.estimatedProgress, isLoading: activeWV.isLoading)
+        } else {
+            currentURL = tab.url ?? tab.initialURL
+            pageTitle = tab.title
+            canGoBack = false
+            canGoForward = false
+            isPageLoading = tab.isLoading
+            progressModel.update(progress: tab.isLoading ? 0.15 : 0.0, isLoading: tab.isLoading)
+        }
+    }
+
+    func closeTab(_ tabID: UUID) {
+        guard tabs.count > 1,
+              let idx = tabs.firstIndex(where: { $0.id == tabID }) else {
+            return
+        }
+        webViewBoxes[tabID]?.webView?.stopLoading()
+        webViewBoxes.removeValue(forKey: tabID)
+        tabs.remove(at: idx)
+
+        if activeTabID == tabID {
+            let nextIndex = min(idx, tabs.count - 1)
+            selectTab(tabs[nextIndex].id)
+        }
+    }
+
+    func handleTabURLChange(_ url: URL, for tabID: UUID) {
+        if let idx = tabs.firstIndex(where: { $0.id == tabID }), tabs[idx].url != url {
+            tabs[idx].url = url
+        }
+        if tabID == activeTabID && currentURL != url {
+            currentURL = url
+        }
+    }
+
+    func handleTabTitleChange(_ rawTitle: String?, for tabID: UUID) {
+        let title = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !title.isEmpty else { return }
+        if let idx = tabs.firstIndex(where: { $0.id == tabID }), tabs[idx].title != title {
+            tabs[idx].title = title
+        }
+        if tabID == activeTabID && pageTitle != title {
+            pageTitle = title
+        }
+    }
+
+    func handleTabNavigationState(canGoBack: Bool, canGoForward: Bool, for tabID: UUID) {
+        guard tabID == activeTabID else { return }
+        if self.canGoBack != canGoBack {
+            self.canGoBack = canGoBack
+        }
+        if self.canGoForward != canGoForward {
+            self.canGoForward = canGoForward
+        }
+    }
+
+    func handleTabLoadingChange(isLoading: Bool, estimatedProgress: Double, for tabID: UUID) {
+        if let idx = tabs.firstIndex(where: { $0.id == tabID }), tabs[idx].isLoading != isLoading {
+            tabs[idx].isLoading = isLoading
+        }
+        guard tabID == activeTabID else { return }
+        if isPageLoading != isLoading {
+            isPageLoading = isLoading
+        }
+        progressModel.update(progress: estimatedProgress, isLoading: isLoading)
+    }
+
+    func handleTabProgressChange(estimatedProgress: Double, isLoading: Bool, for tabID: UUID) {
+        guard tabID == activeTabID else { return }
+        progressModel.update(progress: estimatedProgress, isLoading: isLoading)
+    }
 
     var currentEntry: AIAnswerEntry? {
         guard isOverlayVisible else { return nil }
@@ -519,6 +660,35 @@ final class WebViewModel: ObservableObject {
         }
     }
 
+    func verifyEntry(for entryID: UUID?, configs: [AIRequestConfig]) {
+        guard let primary = configs.first else { return }
+
+        if let id = entryID, let cachedPayload = snapshotCache[id] {
+            guard validatePrimaryConfig(primary) else { return }
+            currentTask?.cancel()
+            clipboardSuggestion = nil
+            errorEntry = nil
+            let requestID = UUID()
+            activeRequestID = requestID
+            isLoadingAI = true
+            isOverlayVisible = false
+            loadingProvider = primary.provider
+            loadingModelBadge = primary.badgeText
+            loadingStatusText = "Перевірка (\(primary.badgeText))..."
+
+            executeQueue(
+                payload: cachedPayload,
+                followUp: nil,
+                configs: configs,
+                index: 0,
+                requestID: requestID,
+                firstErrorMessage: nil
+            )
+        } else {
+            analyzeScreen(configs: configs)
+        }
+    }
+
     private func captureContent(
         from webView: WKWebView,
         mode: CaptureMode,
@@ -777,7 +947,9 @@ final class WebViewModel: ObservableObject {
                                 text: answerText,
                                 isError: false,
                                 modelBadge: badge,
+                                modelID: config.modelID,
                                 provider: config.provider,
+                                thinkingLevel: config.thinkingLevel,
                                 isDetailed: config.detailedOverride,
                                 usedFallback: isFallbackAttempt
                             ),
@@ -821,7 +993,9 @@ final class WebViewModel: ObservableObject {
             text: message,
             isError: true,
             modelBadge: config.badgeText,
-            provider: config.provider
+            modelID: config.modelID,
+            provider: config.provider,
+            thinkingLevel: config.thinkingLevel
         )
         isOverlayVisible = true
         Haptics.error()

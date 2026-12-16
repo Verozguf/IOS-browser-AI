@@ -4,6 +4,7 @@ import UIKit
 
 struct BypassWebView: UIViewRepresentable {
     @ObservedObject var viewModel: WebViewModel
+    let tabID: UUID
     let initialURL: URL
     let pageZoomPercent: Int
     let bypassMode: BypassProtectionMode
@@ -208,7 +209,7 @@ struct BypassWebView: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(viewModel: viewModel)
+        Coordinator(viewModel: viewModel, tabID: tabID)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -246,15 +247,13 @@ struct BypassWebView: UIViewRepresentable {
         webView.scrollView.refreshControl = refreshControl
 
         context.coordinator.attachObservers(to: webView)
-        viewModel.webView = webView
+        viewModel.registerWebView(webView, for: tabID)
         webView.load(URLRequest(url: initialURL))
         return webView
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        if viewModel.webView !== uiView {
-            viewModel.webView = uiView
-        }
+        viewModel.registerWebView(uiView, for: tabID)
         let desiredZoom = CGFloat(min(max(pageZoomPercent, 70), 150)) / 100.0
         if abs(uiView.pageZoom - desiredZoom) > 0.005 {
             uiView.pageZoom = desiredZoom
@@ -271,20 +270,35 @@ struct BypassWebView: UIViewRepresentable {
         }
     }
 
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.stopLoading()
+        uiView.navigationDelegate = nil
+        uiView.uiDelegate = nil
+        coordinator.cleanup()
+    }
+
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         private let viewModel: WebViewModel
+        private let tabID: UUID
         private weak var observedWebView: WKWebView?
         private var observations: [NSKeyValueObservation] = []
         var appliedBypassMode: BypassProtectionMode = .stealth
         var appliedUnlockCopy = true
 
-        init(viewModel: WebViewModel) {
+        init(viewModel: WebViewModel, tabID: UUID) {
             self.viewModel = viewModel
+            self.tabID = tabID
         }
 
         deinit {
             observations.forEach { $0.invalidate() }
             observations.removeAll()
+        }
+
+        func cleanup() {
+            observations.forEach { $0.invalidate() }
+            observations.removeAll()
+            viewModel.unregisterWebView(for: tabID)
         }
 
         func attachObservers(to webView: WKWebView) {
@@ -293,40 +307,43 @@ struct BypassWebView: UIViewRepresentable {
             observations = [
                 webView.observe(\.url, options: [.new]) { [weak self] webView, _ in
                     DispatchQueue.main.async {
-                        guard let self = self, let url = webView.url, self.viewModel.currentURL != url else { return }
-                        self.viewModel.currentURL = url
+                        guard let self = self, let url = webView.url else { return }
+                        self.viewModel.handleTabURLChange(url, for: self.tabID)
                     }
                 },
                 webView.observe(\.title, options: [.new]) { [weak self] webView, _ in
                     DispatchQueue.main.async {
                         guard let self = self else { return }
-                        let title = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                        if !title.isEmpty && self.viewModel.pageTitle != title {
-                            self.viewModel.pageTitle = title
-                        }
+                        self.viewModel.handleTabTitleChange(webView.title, for: self.tabID)
                     }
                 },
                 webView.observe(\.canGoBack, options: [.new]) { [weak self] webView, _ in
                     DispatchQueue.main.async {
-                        guard let self = self, self.viewModel.canGoBack != webView.canGoBack else { return }
-                        self.viewModel.canGoBack = webView.canGoBack
+                        guard let self = self else { return }
+                        self.viewModel.handleTabNavigationState(
+                            canGoBack: webView.canGoBack,
+                            canGoForward: webView.canGoForward,
+                            for: self.tabID
+                        )
                     }
                 },
                 webView.observe(\.canGoForward, options: [.new]) { [weak self] webView, _ in
                     DispatchQueue.main.async {
-                        guard let self = self, self.viewModel.canGoForward != webView.canGoForward else { return }
-                        self.viewModel.canGoForward = webView.canGoForward
+                        guard let self = self else { return }
+                        self.viewModel.handleTabNavigationState(
+                            canGoBack: webView.canGoBack,
+                            canGoForward: webView.canGoForward,
+                            for: self.tabID
+                        )
                     }
                 },
                 webView.observe(\.isLoading, options: [.new]) { [weak self] webView, _ in
                     DispatchQueue.main.async {
                         guard let self = self else { return }
-                        if self.viewModel.isPageLoading != webView.isLoading {
-                            self.viewModel.isPageLoading = webView.isLoading
-                        }
-                        self.viewModel.progressModel.update(
-                            progress: webView.estimatedProgress,
-                            isLoading: webView.isLoading
+                        self.viewModel.handleTabLoadingChange(
+                            isLoading: webView.isLoading,
+                            estimatedProgress: webView.estimatedProgress,
+                            for: self.tabID
                         )
                         if !webView.isLoading {
                             webView.scrollView.refreshControl?.endRefreshing()
@@ -336,9 +353,10 @@ struct BypassWebView: UIViewRepresentable {
                 webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
                     DispatchQueue.main.async {
                         guard let self = self else { return }
-                        self.viewModel.progressModel.update(
-                            progress: webView.estimatedProgress,
-                            isLoading: webView.isLoading
+                        self.viewModel.handleTabProgressChange(
+                            estimatedProgress: webView.estimatedProgress,
+                            isLoading: webView.isLoading,
+                            for: self.tabID
                         )
                     }
                 }
@@ -364,12 +382,12 @@ struct BypassWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             webView.scrollView.refreshControl?.endRefreshing()
-            viewModel.progressModel.update(progress: 1.0, isLoading: false)
+            viewModel.handleTabLoadingChange(isLoading: false, estimatedProgress: 1.0, for: tabID)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             webView.scrollView.refreshControl?.endRefreshing()
-            viewModel.progressModel.update(progress: 1.0, isLoading: false)
+            viewModel.handleTabLoadingChange(isLoading: false, estimatedProgress: 1.0, for: tabID)
         }
 
         // MARK: - JavaScript Dialog Support

@@ -24,6 +24,14 @@ final class AISettingsStore: ObservableObject {
         didSet { defaults.set(conciseMode, forKey: Keys.conciseMode) }
     }
 
+    @Published var promptProfile: AIPromptProfile {
+        didSet { defaults.set(promptProfile.rawValue, forKey: Keys.promptProfile) }
+    }
+
+    @Published var geminiThinkingLevel: GeminiThinkingLevel {
+        didSet { defaults.set(geminiThinkingLevel.rawValue, forKey: Keys.geminiThinkingLevel) }
+    }
+
     @Published var autoFallbackEnabled: Bool {
         didSet { defaults.set(autoFallbackEnabled, forKey: Keys.autoFallback) }
     }
@@ -76,6 +84,8 @@ final class AISettingsStore: ObservableObject {
         static let imageQuality = "ai_image_quality"
         static let captureMode = "ai_capture_mode"
         static let conciseMode = "ai_concise_mode"
+        static let promptProfile = "ai_prompt_profile"
+        static let geminiThinkingLevel = "ai_gemini_thinking_level"
         static let autoFallback = "ai_auto_fallback"
         static let customPrompt = "ai_custom_prompt"
         static let cardOpacity = "ai_card_opacity"
@@ -120,6 +130,14 @@ final class AISettingsStore: ObservableObject {
         self.conciseMode = defaults.object(forKey: Keys.conciseMode) != nil
             ? defaults.bool(forKey: Keys.conciseMode)
             : true
+
+        let savedProfile = defaults.string(forKey: Keys.promptProfile)
+            .flatMap(AIPromptProfile.init(rawValue:)) ?? .quickTest
+        self.promptProfile = savedProfile
+
+        let savedThinking = defaults.string(forKey: Keys.geminiThinkingLevel)
+            .flatMap(GeminiThinkingLevel.init(rawValue:)) ?? .auto
+        self.geminiThinkingLevel = savedThinking
 
         self.autoFallbackEnabled = defaults.object(forKey: Keys.autoFallback) != nil
             ? defaults.bool(forKey: Keys.autoFallback)
@@ -242,8 +260,13 @@ final class AISettingsStore: ObservableObject {
         AIProvider.allCases.filter { $0 != selectedProvider && isConfigured(provider: $0) }.count
     }
 
-    func requestConfig(for provider: AIProvider, detailed: Bool = false) -> AIRequestConfig {
-        let resolvedModel = rawModelID(for: provider).trimmingCharacters(in: .whitespacesAndNewlines)
+    func requestConfig(
+        for provider: AIProvider,
+        detailed: Bool = false,
+        modelOverride: String? = nil,
+        thinkingOverride: GeminiThinkingLevel? = nil
+    ) -> AIRequestConfig {
+        let resolvedModel = (modelOverride ?? rawModelID(for: provider)).trimmingCharacters(in: .whitespacesAndNewlines)
         return AIRequestConfig(
             provider: provider,
             apiKey: apiKey(for: provider).trimmingCharacters(in: .whitespacesAndNewlines),
@@ -252,6 +275,8 @@ final class AISettingsStore: ObservableObject {
             quality: imageQuality,
             captureMode: captureMode,
             concise: conciseMode,
+            promptProfile: promptProfile,
+            thinkingLevel: thinkingOverride ?? geminiThinkingLevel,
             customPrompt: customPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
             detailedOverride: detailed
         )
@@ -270,6 +295,47 @@ final class AISettingsStore: ObservableObject {
             queue.append(requestConfig(for: candidate, detailed: detailed))
         }
         return queue
+    }
+
+    /// Selects the strongest alternative AI model/provider to double-check an existing answer.
+    func verificationTarget(for entry: AIAnswerEntry?) -> (label: String, configs: [AIRequestConfig])? {
+        guard let entry = entry, !entry.isError else { return nil }
+
+        let entryModelLower = entry.modelID.lowercased()
+        let isAlreadyHydrogen = entry.provider == .gemini &&
+            (entryModelLower.contains("hydrogen") || entry.modelBadge.lowercased().contains("hydrogen"))
+        let isAlreadyNeonOrCarbon = entry.provider == .gemini &&
+            (entryModelLower.contains("neon") || entryModelLower.contains("carbon"))
+
+        // 1. Prefer Gemini 4 Hydrogen (high thinking) if Gemini is configured and wasn't already used at high
+        if isConfigured(provider: .gemini), !isAlreadyHydrogen, !isAlreadyNeonOrCarbon {
+            let hydrogenConfig = requestConfig(
+                for: .gemini,
+                detailed: false,
+                modelOverride: "gemini-4-hydrogen",
+                thinkingOverride: .high
+            )
+            return ("Hydrogen", [hydrogenConfig])
+        }
+
+        // 2. Otherwise pick another configured provider (e.g., OpenRouter, Groq, OpenAI, Claude)
+        if let alternate = AIProvider.allCases.first(where: { $0 != entry.provider && isConfigured(provider: $0) }) {
+            let altConfig = requestConfig(for: alternate, detailed: false)
+            return (alternate.shortButtonTitle, [altConfig])
+        }
+
+        // 3. If answered by Hydrogen at low/medium thinking, allow 1-tap deep re-check at high
+        if isAlreadyHydrogen, entry.thinkingLevel == .low || entry.thinkingLevel == .medium {
+            let deepHydrogen = requestConfig(
+                for: .gemini,
+                detailed: false,
+                modelOverride: "gemini-4-hydrogen",
+                thinkingOverride: .high
+            )
+            return ("Глибоко", [deepHydrogen])
+        }
+
+        return nil
     }
 
     // MARK: - Bookmarks & Zoom

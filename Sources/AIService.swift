@@ -87,12 +87,12 @@ enum AIService {
             prompt = "\(intro) Дай чітке покрокове пояснення розв'язку та виділи фінальну правильну відповідь. Відповідай українською."
         } else if !config.customPrompt.isEmpty {
             prompt = config.customPrompt
-        } else if config.concise {
-            let intro = hasImage ? "На скріншоті тест або завдання." : "Нижче наведено текст тесту або завдання."
-            prompt = "\(intro) Дай тільки правильну відповідь максимально коротко, без зайвих пояснень."
         } else {
-            let intro = hasImage ? "На скріншоті тест або завдання." : "Нижче наведено текст тесту або завдання."
-            prompt = "\(intro) Вкажи правильну відповідь та дуже коротке пояснення (1–2 речення)."
+            prompt = Self.promptText(
+                for: config.promptProfile,
+                hasImage: hasImage,
+                concise: config.concise
+            )
         }
 
         if !isPing,
@@ -106,7 +106,14 @@ enum AIService {
 
         switch config.provider {
         case .gemini:
-            return try buildGeminiRequest(base64Image: base64Image, prompt: prompt, model: model, apiKey: key)
+            return try buildGeminiRequest(
+                base64Image: base64Image,
+                prompt: prompt,
+                model: model,
+                apiKey: key,
+                thinkingLevel: config.thinkingLevel,
+                isPing: isPing
+            )
         case .anthropic:
             return try buildAnthropicRequest(base64Image: base64Image, prompt: prompt, model: model, apiKey: key, isPing: isPing)
         case .openrouter, .groq, .openai, .custom:
@@ -118,6 +125,32 @@ enum AIService {
                 model: model,
                 apiKey: key
             )
+        }
+    }
+
+    private static func promptText(
+        for profile: AIPromptProfile,
+        hasImage: Bool,
+        concise: Bool
+    ) -> String {
+        let intro = hasImage ? "На скріншоті тест або завдання." : "Нижче наведено текст тесту або завдання."
+        switch profile {
+        case .quickTest:
+            if concise {
+                return "\(intro) Дай тільки правильну відповідь максимально коротко, без зайвих пояснень."
+            } else {
+                return "\(intro) Вкажи правильну відповідь та дуже коротке пояснення (1–2 речення)."
+            }
+        case .mathLogic:
+            if concise {
+                return "\(intro) Це задача з математики, фізики, хімії або логіки. Ретельно перевір усі формули, одиниці вимірювання та обчислення, і виведи лише точну правильну відповідь (якщо є варіанти — вкажи правильний варіант і значення). Відповідай українською."
+            } else {
+                return "\(intro) Це задача з математики, фізики, хімії або логіки. Ретельно перевір обчислення, коротко покажи головну формулу/кроки (2–3 рядки) і виділи фінальну правильну відповідь. Відповідай українською."
+            }
+        case .matching:
+            return "\(intro) Це завдання на встановлення відповідності або послідовності. Дай відповідь чітким списком пар у форматі «1 — А, 2 — Б, 3 — В...» (або правильну послідовність) без зайвого тексту. Відповідай українською."
+        case .openAnswer:
+            return "\(intro) Це відкрите питання або коротке завдання. Сформулюй грамотну, лаконічну готову відповідь українською мовою (2–4 речення), яку можна одразу записати."
         }
     }
 
@@ -212,11 +245,24 @@ enum AIService {
 
     // MARK: - Request Builders
 
+    private static func supportsThinkingLevel(model: String) -> Bool {
+        let lower = model.lowercased()
+        if lower.hasPrefix("gemini-4-") {
+            return true
+        }
+        if lower.hasPrefix("gemini-3.8-") || lower.hasPrefix("gemini-3.7-") || lower.hasPrefix("gemini-3.6-") {
+            return !lower.contains("lite") && !lower.contains("tts")
+        }
+        return false
+    }
+
     private static func buildGeminiRequest(
         base64Image: String?,
         prompt: String,
         model: String,
-        apiKey: String
+        apiKey: String,
+        thinkingLevel: GeminiThinkingLevel,
+        isPing: Bool
     ) throws -> URLRequest {
         let normalizedModel = model.hasPrefix("models/") ? String(model.dropFirst("models/".count)) : model
         let encodedModel = normalizedModel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? normalizedModel
@@ -235,11 +281,21 @@ enum AIService {
             ])
         }
 
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "contents": [
                 ["parts": parts]
             ]
         ]
+
+        if !isPing,
+           supportsThinkingLevel(model: normalizedModel),
+           let levelValue = thinkingLevel.apiValue {
+            body["generationConfig"] = [
+                "thinkingConfig": [
+                    "thinkingLevel": levelValue
+                ]
+            ]
+        }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"

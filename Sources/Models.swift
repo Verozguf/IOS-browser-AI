@@ -381,6 +381,8 @@ struct AIRequestConfig {
     let quality: ImageQualityOption
     let captureMode: CaptureMode
     let concise: Bool
+    let promptProfile: AIPromptProfile
+    let thinkingLevel: GeminiThinkingLevel
     let customPrompt: String
     let detailedOverride: Bool
 
@@ -423,6 +425,8 @@ struct AIRequestConfig {
             quality: quality,
             captureMode: captureMode,
             concise: concise,
+            promptProfile: promptProfile,
+            thinkingLevel: (detailed && thinkingLevel == .low) ? .medium : thinkingLevel,
             customPrompt: customPrompt,
             detailedOverride: detailed
         )
@@ -434,7 +438,9 @@ struct AIAnswerEntry: Identifiable, Equatable {
     let text: String
     let isError: Bool
     let modelBadge: String
+    let modelID: String
     let provider: AIProvider
+    let thinkingLevel: GeminiThinkingLevel
     let isDetailed: Bool
     let usedFallback: Bool
 
@@ -443,7 +449,9 @@ struct AIAnswerEntry: Identifiable, Equatable {
         text: String,
         isError: Bool,
         modelBadge: String,
+        modelID: String = "",
         provider: AIProvider,
+        thinkingLevel: GeminiThinkingLevel = .auto,
         isDetailed: Bool = false,
         usedFallback: Bool = false
     ) {
@@ -451,7 +459,9 @@ struct AIAnswerEntry: Identifiable, Equatable {
         self.text = text
         self.isError = isError
         self.modelBadge = modelBadge
+        self.modelID = modelID
         self.provider = provider
+        self.thinkingLevel = thinkingLevel
         self.isDetailed = isDetailed
         self.usedFallback = usedFallback
     }
@@ -602,3 +612,121 @@ enum BypassProtectionMode: String, CaseIterable, Identifiable {
         }
     }
 }
+
+struct BrowserTab: Identifiable, Equatable {
+    let id: UUID
+    let initialURL: URL
+    var url: URL?
+    var title: String
+    var isLoading: Bool = false
+
+    init(id: UUID = UUID(), initialURL: URL, title: String? = nil) {
+        self.id = id
+        self.initialURL = initialURL
+        self.url = initialURL
+        let host = initialURL.host?.lowercased() ?? ""
+        let cleanHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        self.title = title ?? (cleanHost.isEmpty ? "Нова вкладка" : cleanHost)
+    }
+
+    var shortLabel: String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        if let host = url?.host, !host.isEmpty {
+            return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        }
+        return "Вкладка"
+    }
+}
+
+enum GeminiThinkingLevel: String, CaseIterable, Identifiable {
+    case auto
+    case low
+    case medium
+    case high
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .auto: return "Авто"
+        case .low: return "Швидко"
+        case .medium: return "Баланс"
+        case .high: return "Глибоко"
+        }
+    }
+
+    var apiValue: String? {
+        switch self {
+        case .auto: return nil
+        case .low: return "LOW"
+        case .medium: return "MEDIUM"
+        case .high: return "HIGH"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .auto:
+            return "Стандартний рівень моделі (для Hydrogen — високий, для 3.8 Flash — середній)."
+        case .low:
+            return "Мінімальний час міркувань (1–2 с). Ідеально для простих тестів із Hydrogen."
+        case .medium:
+            return "Збалансована швидкість і точність для більшості шкільних і студентських тестів."
+        case .high:
+            return "Максимальна глибина аналізу для складної математики, фізики та логічних задач."
+        }
+    }
+}
+
+enum AIPromptProfile: String, CaseIterable, Identifiable {
+    case quickTest
+    case mathLogic
+    case matching
+    case openAnswer
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .quickTest: return "Тест (А/Б/В)"
+        case .mathLogic: return "Математика / задачі"
+        case .matching: return "Відповідність (1-А)"
+        case .openAnswer: return "Відкрита відповідь"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .quickTest: return "Тест"
+        case .mathLogic: return "Задачі"
+        case .matching: return "Пари"
+        case .openAnswer: return "Відкрите"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .quickTest: return "checklist"
+        case .mathLogic: return "function"
+        case .matching: return "arrow.left.arrow.right"
+        case .openAnswer: return "text.alignleft"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .quickTest:
+            return "Універсальний режим для тестів із вибором варіанта (А/Б/В/Г)."
+        case .mathLogic:
+            return "Перевіряє формули, одиниці вимірювання та обчислення перед фінальною відповіддю."
+        case .matching:
+            return "Чітко виводить пари відповідності (1 — А, 2 — Б...) або правильну послідовність."
+        case .openAnswer:
+            return "Формулює готову коротку відповідь українською (2–4 речення) для відкритих питань."
+        }
+    }
+}
+

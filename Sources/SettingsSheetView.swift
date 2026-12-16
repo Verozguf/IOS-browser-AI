@@ -331,6 +331,23 @@ struct SettingsSheetView: View {
                     .textInputAutocapitalization(.never)
                     .disableAutocorrection(true)
             }
+
+            if provider == .gemini {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Глибина мислення (Hydrogen / 3.8 / Neon)")
+                        .font(.system(size: 14, weight: .medium))
+                    Picker("Глибина мислення", selection: $aiSettings.geminiThinkingLevel) {
+                        ForEach(GeminiThinkingLevel.allCases) { level in
+                            Text(level.title).tag(level)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Text(aiSettings.geminiThinkingLevel.description)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+                .padding(.vertical, 2)
+            }
         }
     }
 
@@ -339,14 +356,31 @@ struct SettingsSheetView: View {
     private var promptAndAppearanceSection: some View {
         Section(
             header: Text("Промпт і плашка ШІ"),
-            footer: Text("Якщо поле «Свій промпт» порожнє, використовується стандартна інструкція. Менша прозорість дозволяє бачити текст тесту крізь плашку.")
+            footer: Text("Якщо поле «Свій промпт» порожнє, використовується обраний профіль. Менша прозорість дозволяє бачити текст тесту крізь плашку.")
         ) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Профіль під тип тесту")
+                    .font(.system(size: 14, weight: .medium))
+                Picker("Профіль під тип тесту", selection: $aiSettings.promptProfile) {
+                    ForEach(AIPromptProfile.allCases) { profile in
+                        Text(profile.shortTitle).tag(profile)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(hasCustomPrompt)
+                .opacity(hasCustomPrompt ? 0.5 : 1.0)
+                Text(aiSettings.promptProfile.description)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.vertical, 2)
+
             VStack(alignment: .leading, spacing: 3) {
                 Toggle("Максимально коротка відповідь", isOn: $aiSettings.conciseMode)
                     .disabled(hasCustomPrompt)
                     .opacity(hasCustomPrompt ? 0.5 : 1.0)
                 if hasCustomPrompt {
-                    Text("Не використовується, поки заповнено «Свій промпт».")
+                    Text("Профіль і стислість не використовуються, поки заповнено «Свій промпт».")
                         .font(.system(size: 11.5))
                         .foregroundColor(.secondary)
                 }
