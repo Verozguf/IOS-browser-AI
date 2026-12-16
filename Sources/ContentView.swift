@@ -128,8 +128,8 @@ struct ContentView: View {
                         viewModel.dismissAnswer()
                     }
                 )
-                .opacity(isStealthActive ? 0 : 1)
-                .allowsHitTesting(!isStealthActive)
+                .opacity((isStealthActive || isCroppingRegion) ? 0 : 1)
+                .allowsHitTesting(!isStealthActive && !isCroppingRegion)
 
                 if showNotes {
                     FloatingNotesOverlay(
@@ -144,8 +144,8 @@ struct ContentView: View {
                             }
                         }
                     )
-                    .opacity(isStealthActive ? 0 : 1)
-                    .allowsHitTesting(!isStealthActive)
+                    .opacity((isStealthActive || isCroppingRegion) ? 0 : 1)
+                    .allowsHitTesting(!isStealthActive && !isCroppingRegion)
                     .transition(.scale(scale: 0.94).combined(with: .opacity))
                 }
 

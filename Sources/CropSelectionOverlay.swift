@@ -86,6 +86,7 @@ struct CropSelectionOverlay: View {
                     Capsule()
                         .stroke(provider.accentColor.opacity(0.32), lineWidth: 1)
                 )
+                .compositingGroup()
                 .shadow(color: Color.black.opacity(isLowPowerMode ? 0.14 : 0.22), radius: isLowPowerMode ? 5 : 12, x: 0, y: isLowPowerMode ? 2 : 4)
                 .padding(.horizontal, 14)
                 .padding(.top, 10)
@@ -139,7 +140,13 @@ struct CropSelectionOverlay: View {
                 .frame(height: 36)
                 .background(provider.accentColor)
                 .clipShape(Capsule())
-                .shadow(color: provider.accentColor.opacity(0.4), radius: 8, x: 0, y: 3)
+                .compositingGroup()
+                .shadow(
+                    color: provider.accentColor.opacity(isLowPowerMode ? 0.24 : 0.4),
+                    radius: isLowPowerMode ? 4 : 8,
+                    x: 0,
+                    y: isLowPowerMode ? 2 : 3
+                )
             }
             .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.94))
         }

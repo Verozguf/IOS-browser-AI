@@ -762,7 +762,7 @@ struct SettingsSheetView: View {
                 Text("Версія додатка")
                     .foregroundColor(.secondary)
                 Spacer()
-                Text("BypassBrowser \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7")")
+                Text("BypassBrowser \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.1")")
                     .foregroundColor(.secondary)
             }
             .font(.system(size: 13))

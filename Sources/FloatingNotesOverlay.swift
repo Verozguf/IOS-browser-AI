@@ -70,8 +70,10 @@ struct FloatingNotesOverlay: View {
     }
 
     private func clampedPoint(_ raw: CGPoint, in container: CGSize) -> CGPoint {
-        let width = min(renderedSize.width, max(1, container.width - edgePadding * 2))
-        let height = min(renderedSize.height, max(1, container.height - edgePadding * 2))
+        let estimatedW = isMinimized ? min(renderedSize.width, 160) : cardWidth(in: container)
+        let estimatedH = isMinimized ? min(renderedSize.height, 40) : max(renderedSize.height, 212)
+        let width = min(estimatedW, max(1, container.width - edgePadding * 2))
+        let height = min(estimatedH, max(1, container.height - edgePadding * 2))
         let maxX = max(edgePadding, container.width - width - edgePadding)
         let maxY = max(edgePadding, container.height - height - edgePadding)
         return CGPoint(

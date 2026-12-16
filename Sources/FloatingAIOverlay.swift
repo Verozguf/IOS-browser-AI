@@ -117,6 +117,7 @@ struct FloatingAIOverlay: View {
         if manuallyMinimized { return true }
         guard compactPillMode else { return false }
         if currentEntry.isError || currentEntry.isDetailed { return false }
+        if currentEntry.isConsensus && currentEntry.consensusAgreed == false { return false }
         return expandedEntryID != currentEntry.id
     }
 
@@ -220,6 +221,13 @@ struct FloatingAIOverlay: View {
             return CGSize(
                 width: effectiveWidth(in: container),
                 height: effectiveBodyHeight(in: container) + chromeVerticalOverhead
+            )
+        }
+        if !isLoading && entry != nil && isShowingPill {
+            let maxPillW = min(max(80, container.width - 40), compactPillMode ? 148 : 236)
+            return CGSize(
+                width: min(renderedCardSize.width, maxPillW),
+                height: min(renderedCardSize.height, compactPillMode ? 32 : 42)
             )
         }
         return renderedCardSize
