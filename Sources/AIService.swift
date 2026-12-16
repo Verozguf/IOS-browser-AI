@@ -33,6 +33,15 @@ enum AIServiceError: LocalizedError {
 }
 
 enum AIService {
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 35
+        config.timeoutIntervalForResource = 45
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
+
     static func buildRequest(
         base64Image: String,
         config: AIRequestConfig

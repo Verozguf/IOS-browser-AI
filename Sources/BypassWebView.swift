@@ -62,6 +62,9 @@ struct BypassWebView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
+        webView.isOpaque = false
+        webView.backgroundColor = .systemBackground
+        webView.scrollView.backgroundColor = .systemBackground
         webView.scrollView.keyboardDismissMode = .onDrag
 
         let refreshControl = UIRefreshControl()
@@ -131,8 +134,14 @@ struct BypassWebView: UIViewRepresentable {
                 },
                 webView.observe(\.isLoading, options: [.new]) { [weak self] webView, _ in
                     DispatchQueue.main.async {
-                        guard let self = self, self.viewModel.isPageLoading != webView.isLoading else { return }
-                        self.viewModel.isPageLoading = webView.isLoading
+                        guard let self = self else { return }
+                        if self.viewModel.isPageLoading != webView.isLoading {
+                            self.viewModel.isPageLoading = webView.isLoading
+                        }
+                        self.viewModel.progressModel.update(
+                            progress: webView.estimatedProgress,
+                            isLoading: webView.isLoading
+                        )
                         if !webView.isLoading {
                             webView.scrollView.refreshControl?.endRefreshing()
                         }
@@ -141,10 +150,10 @@ struct BypassWebView: UIViewRepresentable {
                 webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
                     DispatchQueue.main.async {
                         guard let self = self else { return }
-                        let progress = webView.estimatedProgress
-                        if abs(self.viewModel.estimatedProgress - progress) >= 0.02 || progress >= 1.0 {
-                            self.viewModel.estimatedProgress = progress
-                        }
+                        self.viewModel.progressModel.update(
+                            progress: webView.estimatedProgress,
+                            isLoading: webView.isLoading
+                        )
                     }
                 }
             ]

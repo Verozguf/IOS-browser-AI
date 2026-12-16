@@ -2,8 +2,45 @@ import SwiftUI
 import WebKit
 import UIKit
 
+/// Isolated ObservableObject for page load progress so frequent KVO progress ticks
+/// only redraw the 2.5pt progress bar instead of the entire browser hierarchy.
+final class WebProgressModel: ObservableObject {
+    @Published var progress: Double = 0.0
+    @Published var isVisible = false
+
+    private var hideWorkItem: DispatchWorkItem?
+
+    func update(progress newProgress: Double, isLoading: Bool) {
+        let clamped = min(max(newProgress, 0.0), 1.0)
+
+        if isLoading {
+            hideWorkItem?.cancel()
+            hideWorkItem = nil
+            if !isVisible {
+                isVisible = true
+            }
+            if abs(progress - clamped) >= 0.02 || clamped >= 1.0 {
+                progress = max(clamped, 0.08)
+            }
+        } else {
+            if progress < 1.0 && isVisible {
+                progress = 1.0
+            }
+            hideWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                guard let self = self else { return }
+                self.isVisible = false
+                self.progress = 0.0
+            }
+            hideWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: item)
+        }
+    }
+}
+
 final class WebViewModel: ObservableObject {
     weak var webView: WKWebView?
+    let progressModel = WebProgressModel()
 
     // MARK: - Browser State
     @Published var currentURL: URL? = URL(string: QuickSite.naurok.urlString)
@@ -11,7 +48,6 @@ final class WebViewModel: ObservableObject {
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var isPageLoading = false
-    @Published var estimatedProgress: Double = 0.0
 
     // MARK: - AI Assistant State
     @Published var aiAnswer: String?
@@ -106,16 +142,19 @@ final class WebViewModel: ObservableObject {
         if config.provider.requiresAPIKey && config.apiKey.isEmpty {
             aiIsError = true
             aiAnswer = AIServiceError.missingAPIKey(config.provider).localizedDescription
+            Haptics.error()
             return
         }
         if config.provider == .custom && config.customEndpoint.isEmpty {
             aiIsError = true
             aiAnswer = AIServiceError.missingCustomEndpoint.localizedDescription
+            Haptics.error()
             return
         }
         if config.modelID.isEmpty {
             aiIsError = true
             aiAnswer = AIServiceError.missingModelID.localizedDescription
+            Haptics.error()
             return
         }
 
@@ -138,6 +177,7 @@ final class WebViewModel: ObservableObject {
                     self.isLoadingAI = false
                     self.aiIsError = true
                     self.aiAnswer = "Не вдалося зробити знімок екрана."
+                    Haptics.error()
                 }
                 return
             }
@@ -151,6 +191,7 @@ final class WebViewModel: ObservableObject {
                         self.isLoadingAI = false
                         self.aiIsError = true
                         self.aiAnswer = "Не вдалося підготувати зображення."
+                        Haptics.error()
                     }
                     return
                 }
@@ -200,11 +241,12 @@ final class WebViewModel: ObservableObject {
                 self.isLoadingAI = false
                 self.aiIsError = true
                 self.aiAnswer = error.localizedDescription
+                Haptics.error()
             }
             return
         }
 
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, _, error in
+        let task = AIService.session.dataTask(with: request) { [weak self] data, _, error in
             DispatchQueue.main.async {
                 guard let self = self, self.activeRequestID == requestID else { return }
                 self.currentTask = nil
@@ -217,12 +259,14 @@ final class WebViewModel: ObservableObject {
                 if let error = error {
                     self.aiIsError = true
                     self.aiAnswer = AIServiceError.network(error).localizedDescription
+                    Haptics.error()
                     return
                 }
 
                 guard let data = data else {
                     self.aiIsError = true
                     self.aiAnswer = AIServiceError.invalidResponse.localizedDescription
+                    Haptics.error()
                     return
                 }
 
@@ -230,10 +274,11 @@ final class WebViewModel: ObservableObject {
                     let answerText = try AIService.parseResponse(data: data, provider: config.provider)
                     self.aiIsError = false
                     self.aiAnswer = answerText
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    Haptics.success()
                 } catch {
                     self.aiIsError = true
                     self.aiAnswer = error.localizedDescription
+                    Haptics.error()
                 }
             }
         }

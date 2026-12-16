@@ -18,7 +18,7 @@ struct ContentView: View {
                     isEditingURL: $isEditingURL,
                     urlInput: $urlInput,
                     onCollapse: {
-                        withAnimation(.easeInOut(duration: 0.22)) {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                             isEditingURL = false
                             isTopBarCollapsed = true
                         }
@@ -28,8 +28,8 @@ struct ContentView: View {
             }
 
             PageProgressBar(
-                progress: viewModel.estimatedProgress,
-                isVisible: viewModel.isPageLoading || (viewModel.estimatedProgress > 0 && viewModel.estimatedProgress < 1.0)
+                progressModel: viewModel.progressModel,
+                accentColor: aiSettings.selectedProvider.accentColor
             )
 
             ZStack(alignment: .topLeading) {
@@ -43,13 +43,15 @@ struct ContentView: View {
                     answer: viewModel.aiAnswer,
                     isError: viewModel.aiIsError,
                     modelName: aiSettings.activeRequestConfig.badgeText,
+                    providerIcon: aiSettings.selectedProvider.iconName,
+                    accentColor: aiSettings.selectedProvider.accentColor,
                     onCancel: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Haptics.light()
                         viewModel.cancelAIRequest()
                     },
                     onRetry: { triggerAIAnalysis() },
                     onClose: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Haptics.light()
                         viewModel.dismissAnswer()
                     }
                 )
@@ -60,13 +62,13 @@ struct ContentView: View {
                 aiSettings: aiSettings,
                 isTopBarCollapsed: isTopBarCollapsed,
                 onExpandTopBar: {
-                    withAnimation(.easeInOut(duration: 0.22)) {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                         isTopBarCollapsed = false
                     }
                 },
                 onAnalyze: { triggerAIAnalysis() },
                 onOpenSettings: {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Haptics.light()
                     showSettings = true
                 }
             )
@@ -84,7 +86,7 @@ struct ContentView: View {
     }
 
     private func triggerAIAnalysis() {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Haptics.medium()
         isEditingURL = false
         viewModel.analyzeScreen(config: aiSettings.activeRequestConfig)
     }
@@ -99,6 +101,7 @@ private struct TopBrowserBar: View {
     let onCollapse: () -> Void
 
     @FocusState private var isAddressFieldFocused: Bool
+    @Namespace private var siteNamespace
 
     var body: some View {
         VStack(spacing: 8) {
@@ -111,10 +114,11 @@ private struct TopBrowserBar: View {
                     }
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(.accentColor)
-                    .transition(.opacity)
+                    .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.94))
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else {
                     Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Haptics.light()
                         onCollapse()
                     }) {
                         Image(systemName: "chevron.up")
@@ -124,13 +128,15 @@ private struct TopBrowserBar: View {
                             .background(Color(uiColor: .secondarySystemFill))
                             .clipShape(Circle())
                     }
+                    .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.88))
                     .accessibilityLabel("Згорнути верхню панель")
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
             }
 
             if !isEditingURL {
                 quickSitesRow
-                    .transition(.opacity)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
         }
         .padding(.horizontal, 12)
@@ -139,11 +145,11 @@ private struct TopBrowserBar: View {
         .background(.bar)
         .overlay(
             Rectangle()
-                .fill(Color(uiColor: .separator).opacity(0.35))
+                .fill(Color(uiColor: .separator).opacity(0.32))
                 .frame(height: 0.5),
             alignment: .bottom
         )
-        .animation(.easeInOut(duration: 0.18), value: isEditingURL)
+        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isEditingURL)
         .onChange(of: isAddressFieldFocused) { focused in
             if !focused && isEditingURL {
                 isEditingURL = false
@@ -154,7 +160,7 @@ private struct TopBrowserBar: View {
     private var addressCapsule: some View {
         HStack(spacing: 6) {
             Image(systemName: viewModel.isSecureConnection ? "lock.fill" : "globe")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
                 .foregroundColor(viewModel.isSecureConnection ? .green : .secondary)
 
             if isEditingURL {
@@ -170,11 +176,15 @@ private struct TopBrowserBar: View {
                     }
 
                 if !urlInput.isEmpty {
-                    Button(action: { urlInput = "" }) {
+                    Button(action: {
+                        Haptics.light()
+                        urlInput = ""
+                    }) {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 14))
                             .foregroundColor(.secondary)
                     }
+                    .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.86))
                 }
             } else {
                 Button(action: startEditing) {
@@ -188,7 +198,7 @@ private struct TopBrowserBar: View {
                 .buttonStyle(.plain)
 
                 Button(action: {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Haptics.light()
                     viewModel.reloadOrStop()
                 }) {
                     Image(systemName: viewModel.isPageLoading ? "xmark" : "arrow.clockwise")
@@ -196,6 +206,7 @@ private struct TopBrowserBar: View {
                         .foregroundColor(.secondary)
                         .frame(width: 24, height: 24)
                 }
+                .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.84))
                 .accessibilityLabel(viewModel.isPageLoading ? "Зупинити" : "Оновити")
             }
         }
@@ -203,14 +214,21 @@ private struct TopBrowserBar: View {
         .frame(height: 36)
         .background(Color(uiColor: .secondarySystemFill))
         .clipShape(Capsule())
+        .overlay(
+            Capsule()
+                .stroke(
+                    isEditingURL ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.05),
+                    lineWidth: isEditingURL ? 1.2 : 0.5
+                )
+        )
     }
 
     private var quickSitesRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             ForEach(QuickSite.allCases) { site in
                 let isSelected = viewModel.activeSite == site
                 Button(action: {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Haptics.selection()
                     viewModel.load(site: site)
                 }) {
                     HStack(spacing: 6) {
@@ -223,15 +241,28 @@ private struct TopBrowserBar: View {
                     .foregroundColor(isSelected ? .white : .primary)
                     .frame(maxWidth: .infinity)
                     .frame(height: 30)
-                    .background(isSelected ? site.accentColor : Color(uiColor: .secondarySystemFill))
-                    .clipShape(Capsule())
+                    .background(
+                        ZStack {
+                            if isSelected {
+                                Capsule()
+                                    .fill(site.accentColor)
+                                    .shadow(color: site.accentColor.opacity(0.32), radius: 5, x: 0, y: 2)
+                                    .matchedGeometryEffect(id: "activeSitePill", in: siteNamespace)
+                            }
+                        }
+                    )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.96))
             }
         }
+        .padding(3)
+        .background(Color(uiColor: .secondarySystemFill))
+        .clipShape(Capsule())
+        .animation(.spring(response: 0.30, dampingFraction: 0.80), value: viewModel.activeSite)
     }
 
     private func startEditing() {
+        Haptics.light()
         urlInput = viewModel.currentURL?.absoluteString ?? ""
         isEditingURL = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -252,26 +283,27 @@ private struct TopBrowserBar: View {
     }
 }
 
-// MARK: - Progress Bar
+// MARK: - Isolated Progress Bar
 
 private struct PageProgressBar: View {
-    let progress: Double
-    let isVisible: Bool
+    @ObservedObject var progressModel: WebProgressModel
+    let accentColor: Color
 
     var body: some View {
         GeometryReader { geometry in
-            let clamped = min(max(progress, 0.05), 1.0)
+            let clamped = min(max(progressModel.progress, 0.04), 1.0)
             LinearGradient(
-                colors: [Color.indigo, Color.purple],
+                colors: [accentColor.opacity(0.75), accentColor],
                 startPoint: .leading,
                 endPoint: .trailing
             )
             .frame(width: geometry.size.width * CGFloat(clamped), height: 2.5)
-            .animation(.easeOut(duration: 0.2), value: clamped)
+            .shadow(color: accentColor.opacity(0.45), radius: 3, x: 0, y: 0)
+            .animation(.easeOut(duration: 0.22), value: clamped)
         }
-        .frame(height: isVisible ? 2.5 : 0)
-        .opacity(isVisible ? 1 : 0)
-        .animation(.easeInOut(duration: 0.2), value: isVisible)
+        .frame(height: progressModel.isVisible ? 2.5 : 0)
+        .opacity(progressModel.isVisible ? 1 : 0)
+        .animation(.easeInOut(duration: 0.22), value: progressModel.isVisible)
     }
 }
 
@@ -284,6 +316,8 @@ private struct BottomActionBar: View {
     let onExpandTopBar: () -> Void
     let onAnalyze: () -> Void
     let onOpenSettings: () -> Void
+
+    @State private var isHaloPulsing = false
 
     private var activeProvider: AIProvider {
         aiSettings.selectedProvider
@@ -315,6 +349,7 @@ private struct BottomActionBar: View {
                 ) {
                     onExpandTopBar()
                 }
+                .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
 
             Spacer(minLength: 8)
@@ -343,10 +378,11 @@ private struct BottomActionBar: View {
                             .fill(Color.orange)
                             .frame(width: 8, height: 8)
                             .offset(x: -6, y: 6)
+                            .transition(.scale.combined(with: .opacity))
                     }
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.88))
             .accessibilityLabel("Налаштування")
         }
         .padding(.horizontal, 10)
@@ -355,10 +391,22 @@ private struct BottomActionBar: View {
         .background(.bar)
         .overlay(
             Rectangle()
-                .fill(Color(uiColor: .separator).opacity(0.35))
+                .fill(Color(uiColor: .separator).opacity(0.32))
                 .frame(height: 0.5),
             alignment: .top
         )
+        .animation(.spring(response: 0.28, dampingFraction: 0.84), value: isTopBarCollapsed)
+        .onChange(of: viewModel.isLoadingAI) { loading in
+            if loading {
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                    isHaloPulsing = true
+                }
+            } else {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    isHaloPulsing = false
+                }
+            }
+        }
     }
 
     private func navButton(
@@ -368,15 +416,15 @@ private struct BottomActionBar: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Haptics.light()
             action()
         }) {
             Image(systemName: systemName)
                 .font(.system(size: 17, weight: .medium))
-                .foregroundColor(enabled ? .primary : .secondary.opacity(0.35))
+                .foregroundColor(enabled ? .primary : .secondary.opacity(0.32))
                 .frame(width: 40, height: 38)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.86))
         .disabled(!enabled)
         .accessibilityLabel(label)
     }
@@ -398,7 +446,7 @@ private struct BottomActionBar: View {
                 if viewModel.isLoadingAI {
                     ProgressView()
                         .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                        .scaleEffect(0.85)
+                        .scaleEffect(0.82)
                 } else {
                     Image(systemName: activeProvider.iconName)
                         .font(.system(size: 14, weight: .semibold))
@@ -407,7 +455,7 @@ private struct BottomActionBar: View {
                     .font(.system(size: 15, weight: .semibold))
             }
             .foregroundColor(.white)
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 19)
             .frame(height: 38)
             .background(
                 LinearGradient(
@@ -417,16 +465,25 @@ private struct BottomActionBar: View {
                 )
             )
             .clipShape(Capsule())
-            .shadow(color: activeProvider.accentColor.opacity(0.3), radius: 6, x: 0, y: 3)
+            .overlay(
+                Capsule()
+                    .stroke(Color.white.opacity(0.24), lineWidth: 0.8)
+            )
+            .shadow(
+                color: activeProvider.accentColor.opacity(isHaloPulsing ? 0.55 : 0.30),
+                radius: isHaloPulsing ? 12 : 6,
+                x: 0,
+                y: 3
+            )
+            .animation(.easeInOut(duration: 0.26), value: activeProvider)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.92))
         .disabled(viewModel.isLoadingAI)
-        .opacity(viewModel.isLoadingAI ? 0.85 : 1.0)
         .contextMenu {
             ForEach(AIProvider.allCases) { provider in
                 Button(action: {
+                    Haptics.selection()
                     aiSettings.selectedProvider = provider
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 }) {
                     let configuredMark = aiSettings.isConfigured(provider: provider) ? " ✓" : ""
                     Label(
@@ -474,13 +531,24 @@ private struct SettingsSheetView: View {
                     header: Text("Провайдер ШІ"),
                     footer: Text("Підказка: утримуйте кнопку «ШІ» на нижній панелі, щоб швидко перемикати провайдерів без відкриття налаштувань.")
                 ) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(AIProvider.allCases) { item in
-                                providerChip(for: item)
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(AIProvider.allCases) { item in
+                                    providerChip(for: item) {
+                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                            aiSettings.selectedProvider = item
+                                            proxy.scrollTo(item, anchor: .center)
+                                        }
+                                    }
+                                    .id(item)
+                                }
                             }
+                            .padding(.vertical, 4)
                         }
-                        .padding(.vertical, 4)
+                        .onAppear {
+                            proxy.scrollTo(provider, anchor: .center)
+                        }
                     }
                 }
 
@@ -496,6 +564,7 @@ private struct SettingsSheetView: View {
                             .font(.system(size: 14, weight: .medium))
                             .foregroundColor(ready ? .primary : .orange)
                     }
+                    .animation(.easeInOut(duration: 0.2), value: aiSettings.isConfigured(provider: provider))
 
                     if provider == .custom {
                         HStack(spacing: 8) {
@@ -505,11 +574,14 @@ private struct SettingsSheetView: View {
                                 .disableAutocorrection(true)
 
                             if !aiSettings.customEndpoint.isEmpty {
-                                Button(action: { aiSettings.customEndpoint = "" }) {
+                                Button(action: {
+                                    Haptics.light()
+                                    aiSettings.customEndpoint = ""
+                                }) {
                                     Image(systemName: "xmark.circle.fill")
                                         .foregroundColor(.secondary)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.86))
                             }
                         }
                     }
@@ -525,11 +597,14 @@ private struct SettingsSheetView: View {
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
 
-                        Button(action: { revealKey.toggle() }) {
+                        Button(action: {
+                            Haptics.light()
+                            revealKey.toggle()
+                        }) {
                             Image(systemName: revealKey ? "eye.slash" : "eye")
                                 .foregroundColor(.secondary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.86))
                     }
 
                     HStack(spacing: 12) {
@@ -541,7 +616,10 @@ private struct SettingsSheetView: View {
 
                         if !currentKey.isEmpty {
                             Spacer()
-                            Button(role: .destructive, action: { aiSettings.setAPIKey("", for: provider) }) {
+                            Button(role: .destructive, action: {
+                                Haptics.light()
+                                aiSettings.setAPIKey("", for: provider)
+                            }) {
                                 Label("Очистити", systemImage: "trash")
                                     .font(.system(size: 14, weight: .medium))
                             }
@@ -567,8 +645,8 @@ private struct SettingsSheetView: View {
                 ) {
                     ForEach(provider.presets) { preset in
                         Button(action: {
+                            Haptics.selection()
                             aiSettings.setModelID(preset.id, for: provider)
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         }) {
                             HStack(spacing: 10) {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -583,12 +661,13 @@ private struct SettingsSheetView: View {
                                 if currentModel == preset.id {
                                     Image(systemName: "checkmark")
                                         .font(.system(size: 14, weight: .semibold))
-                                        .foregroundColor(.accentColor)
+                                        .foregroundColor(provider.accentColor)
+                                        .transition(.scale.combined(with: .opacity))
                                 }
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.98))
                     }
 
                     HStack(spacing: 8) {
@@ -630,6 +709,7 @@ private struct SettingsSheetView: View {
                             if cacheCleared {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundColor(.green)
+                                    .transition(.scale.combined(with: .opacity))
                             }
                         }
                     }
@@ -659,8 +739,10 @@ private struct SettingsSheetView: View {
                 Button("Скасувати", role: .cancel) {}
                 Button("Очистити", role: .destructive) {
                     onClearCache {
-                        cacheCleared = true
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                            cacheCleared = true
+                        }
+                        Haptics.success()
                     }
                 }
             } message: {
@@ -670,14 +752,14 @@ private struct SettingsSheetView: View {
         .navigationViewStyle(.stack)
     }
 
-    private func providerChip(for item: AIProvider) -> some View {
+    private func providerChip(for item: AIProvider, onSelect: @escaping () -> Void) -> some View {
         let isSelected = item == provider
         let isReady = aiSettings.isConfigured(provider: item)
 
         return Button(action: {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Haptics.selection()
             revealKey = false
-            aiSettings.selectedProvider = item
+            onSelect()
         }) {
             HStack(spacing: 6) {
                 Image(systemName: item.iconName)
@@ -695,8 +777,9 @@ private struct SettingsSheetView: View {
             .padding(.vertical, 8)
             .background(isSelected ? item.accentColor : Color(uiColor: .secondarySystemFill))
             .clipShape(Capsule())
+            .shadow(color: isSelected ? item.accentColor.opacity(0.32) : .clear, radius: 5, x: 0, y: 2)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.94))
     }
 
     private func connectionStatusText(ready: Bool) -> String {
@@ -709,7 +792,7 @@ private struct SettingsSheetView: View {
     private func pasteKey() {
         if let pasted = UIPasteboard.general.string {
             aiSettings.setAPIKey(pasted.trimmingCharacters(in: .whitespacesAndNewlines), for: provider)
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Haptics.light()
         }
     }
 }
