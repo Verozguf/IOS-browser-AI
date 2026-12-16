@@ -53,6 +53,7 @@ enum AIService {
 
     static func buildRequest(
         base64Image: String?,
+        pageText: String? = nil,
         config: AIRequestConfig,
         pingTextOverride: String? = nil
     ) throws -> URLRequest {
@@ -64,7 +65,7 @@ enum AIService {
             throw AIServiceError.missingAPIKey(config.provider)
         }
 
-        let prompt: String
+        var prompt: String
         if let override = pingTextOverride {
             prompt = override
         } else if config.detailedOverride {
@@ -75,6 +76,12 @@ enum AIService {
             prompt = "На скріншоті тест або завдання. Дай тільки правильну відповідь максимально коротко, без зайвих пояснень."
         } else {
             prompt = "На скріншоті тест або завдання. Вкажи правильну відповідь та дуже коротке пояснення (1–2 речення)."
+        }
+
+        if pingTextOverride == nil,
+           let extracted = pageText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !extracted.isEmpty {
+            prompt += "\n\nПовний текст сторінки (може містити продовження питання або варіанти відповідей, що нижче екрана):\n---\n\(extracted)\n---"
         }
 
         switch config.provider {

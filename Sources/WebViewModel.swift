@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import UIKit
+import PDFKit
 
 /// Isolated ObservableObject for page load progress so frequent KVO progress ticks
 /// only redraw the 2.5pt progress bar instead of the entire browser hierarchy.
@@ -39,6 +40,11 @@ final class WebProgressModel: ObservableObject {
 }
 
 final class WebViewModel: ObservableObject {
+    private struct CapturedPayload {
+        let base64Image: String
+        let pageText: String?
+    }
+
     weak var webView: WKWebView?
     let progressModel = WebProgressModel()
 
@@ -67,7 +73,7 @@ final class WebViewModel: ObservableObject {
     private let maxHistoryCount = 15
     private var currentTask: URLSessionDataTask?
     private var activeRequestID = UUID()
-    private var snapshotCache: [UUID: String] = [:]
+    private var snapshotCache: [UUID: CapturedPayload] = [:]
 
     var currentEntry: AIAnswerEntry? {
         guard isOverlayVisible else { return nil }
@@ -312,24 +318,29 @@ final class WebViewModel: ObservableObject {
         isOverlayVisible = false
         loadingProvider = primary.provider
         loadingModelBadge = primary.badgeText
-        loadingStatusText = "Аналіз..."
+        loadingStatusText = primary.captureMode == .fullPage ? "Знімок сторінки..." : "Аналіз..."
 
-        let snapshotConfig = WKSnapshotConfiguration()
-        snapshotConfig.afterScreenUpdates = false
-
-        webView.takeSnapshot(with: snapshotConfig) { [weak self] image, _ in
+        captureContent(
+            from: webView,
+            mode: primary.captureMode,
+            quality: primary.quality
+        ) { [weak self] image, alreadySized, pageText in
             guard let self = self else { return }
+            guard self.activeRequestID == requestID else { return }
             guard let image = image else {
-                DispatchQueue.main.async {
-                    guard self.activeRequestID == requestID else { return }
-                    self.presentError("Не вдалося зробити знімок екрана.", config: primary)
-                }
+                self.presentError("Не вдалося зробити знімок екрана.", config: primary)
                 return
+            }
+
+            if self.loadingStatusText != "Аналіз..." {
+                self.loadingStatusText = "Аналіз..."
             }
 
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self = self else { return }
-                let optimizedImage = Self.downscaleImage(image, maxDimension: primary.quality.maxDimension)
+                let optimizedImage = alreadySized
+                    ? image
+                    : Self.downscaleImage(image, maxDimension: primary.quality.maxDimension)
                 guard let imageData = optimizedImage.jpegData(compressionQuality: primary.quality.jpegCompression) else {
                     DispatchQueue.main.async {
                         guard self.activeRequestID == requestID else { return }
@@ -338,11 +349,14 @@ final class WebViewModel: ObservableObject {
                     return
                 }
 
-                let base64Image = imageData.base64EncodedString()
+                let payload = CapturedPayload(
+                    base64Image: imageData.base64EncodedString(),
+                    pageText: pageText
+                )
                 DispatchQueue.main.async {
                     guard self.activeRequestID == requestID else { return }
                     self.executeQueue(
-                        base64Image: base64Image,
+                        payload: payload,
                         configs: configs,
                         index: 0,
                         requestID: requestID,
@@ -357,7 +371,7 @@ final class WebViewModel: ObservableObject {
         let detailedConfigs = configs.map { $0.withDetailedOverride(true) }
         guard let primary = detailedConfigs.first else { return }
 
-        if let id = entryID, let cachedSnapshot = snapshotCache[id] {
+        if let id = entryID, let cachedPayload = snapshotCache[id] {
             guard validatePrimaryConfig(primary) else { return }
             currentTask?.cancel()
             clipboardSuggestion = nil
@@ -371,7 +385,7 @@ final class WebViewModel: ObservableObject {
             loadingStatusText = "Детальніше..."
 
             executeQueue(
-                base64Image: cachedSnapshot,
+                payload: cachedPayload,
                 configs: detailedConfigs,
                 index: 0,
                 requestID: requestID,
@@ -379,6 +393,148 @@ final class WebViewModel: ObservableObject {
             )
         } else {
             analyzeScreen(configs: detailedConfigs)
+        }
+    }
+
+    private func captureContent(
+        from webView: WKWebView,
+        mode: CaptureMode,
+        quality: ImageQualityOption,
+        completion: @escaping (UIImage?, Bool, String?) -> Void
+    ) {
+        let group = DispatchGroup()
+        var capturedImage: UIImage?
+        var alreadySized = false
+        var extractedText: String?
+
+        // 1. Visual capture (visible viewport or full-page PDF render with safe fallback)
+        group.enter()
+        let takeViewportSnapshot: () -> Void = {
+            let snapshotConfig = WKSnapshotConfiguration()
+            snapshotConfig.afterScreenUpdates = false
+            webView.takeSnapshot(with: snapshotConfig) { image, _ in
+                capturedImage = image
+                alreadySized = false
+                group.leave()
+            }
+        }
+
+        if mode == .fullPage {
+            let zoom = max(webView.pageZoom, 0.5)
+            let scrollY = max(0, webView.scrollView.contentOffset.y / zoom)
+            let pdfConfig = WKPDFConfiguration()
+            webView.createPDF(configuration: pdfConfig) { result in
+                switch result {
+                case .success(let pdfData):
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        let rendered = Self.renderFullPagePDF(
+                            data: pdfData,
+                            scrollY: scrollY,
+                            quality: quality
+                        )
+                        DispatchQueue.main.async {
+                            if let rendered = rendered {
+                                capturedImage = rendered
+                                alreadySized = true
+                                group.leave()
+                            } else {
+                                takeViewportSnapshot()
+                            }
+                        }
+                    }
+                case .failure:
+                    takeViewportSnapshot()
+                }
+            }
+        } else {
+            takeViewportSnapshot()
+        }
+
+        // 2. Full-page DOM text extraction (instant, zero flicker, sees nested scroll containers)
+        if mode == .screenAndText || mode == .fullPage {
+            group.enter()
+            extractPageText(from: webView) { text in
+                extractedText = text
+                group.leave()
+            }
+        }
+
+        group.notify(queue: .main) {
+            completion(capturedImage, alreadySized, extractedText)
+        }
+    }
+
+    private func extractPageText(from webView: WKWebView, completion: @escaping (String?) -> Void) {
+        let js = """
+        (function() {
+            const raw = (document.body && document.body.innerText) ? document.body.innerText : '';
+            return raw
+                .replace(/\\r\\n/g, '\\n')
+                .replace(/[ \\t]+/g, ' ')
+                .replace(/\\n{3,}/g, '\\n\\n')
+                .trim()
+                .slice(0, 6000);
+        })();
+        """
+        webView.evaluateJavaScript(js) { result, _ in
+            if let text = result as? String, !text.isEmpty {
+                completion(text)
+            } else {
+                completion(nil)
+            }
+        }
+    }
+
+    private static func renderFullPagePDF(
+        data: Data,
+        scrollY: CGFloat,
+        quality: ImageQualityOption
+    ) -> UIImage? {
+        guard let document = PDFDocument(data: data),
+              let page = document.page(at: 0) else {
+            return nil
+        }
+
+        let pageBounds = page.bounds(for: .mediaBox)
+        guard pageBounds.width > 10, pageBounds.height > 10 else {
+            return nil
+        }
+
+        // Cap captured vertical span to ~3.8x screen width (~2–2.5 full iPhone screens)
+        // anchored at the user's current scroll position so text remains crisp and readable.
+        let maxCropHeight = pageBounds.width * 3.8
+        let cropHeight = min(pageBounds.height, maxCropHeight)
+        let topOffset = min(max(scrollY, 0), max(0, pageBounds.height - cropHeight))
+
+        let maxPixelWidth = min(quality.maxDimension, 1100)
+        let maxPixelHeight: CGFloat = 2800
+        let widthScale = maxPixelWidth / pageBounds.width
+        let heightScale = maxPixelHeight / cropHeight
+        let scale = min(2.0, min(widthScale, heightScale))
+
+        let targetSize = CGSize(
+            width: max(1, floor(pageBounds.width * scale)),
+            height: max(1, floor(cropHeight * scale))
+        )
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        return renderer.image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: targetSize))
+
+            let cgContext = ctx.cgContext
+            cgContext.saveGState()
+            // Convert UIKit top-down coordinates to PDF bottom-up coordinates
+            cgContext.translateBy(x: 0, y: targetSize.height)
+            cgContext.scaleBy(x: scale, y: -scale)
+            let pdfBottomY = pageBounds.maxY - topOffset - cropHeight
+            cgContext.translateBy(x: -pageBounds.minX, y: -pdfBottomY)
+            page.draw(with: .mediaBox, to: cgContext)
+            cgContext.restoreGState()
         }
     }
 
@@ -399,7 +555,7 @@ final class WebViewModel: ObservableObject {
     }
 
     private func executeQueue(
-        base64Image: String,
+        payload: CapturedPayload,
         configs: [AIRequestConfig],
         index: Int,
         requestID: UUID,
@@ -423,11 +579,15 @@ final class WebViewModel: ObservableObject {
 
         let request: URLRequest
         do {
-            request = try AIService.buildRequest(base64Image: base64Image, config: config)
+            request = try AIService.buildRequest(
+                base64Image: payload.base64Image,
+                pageText: payload.pageText,
+                config: config
+            )
         } catch {
             if index + 1 < configs.count {
                 executeQueue(
-                    base64Image: base64Image,
+                    payload: payload,
                     configs: configs,
                     index: index + 1,
                     requestID: requestID,
@@ -470,7 +630,7 @@ final class WebViewModel: ObservableObject {
                                 isDetailed: config.detailedOverride,
                                 usedFallback: isFallbackAttempt
                             ),
-                            snapshotBase64: base64Image
+                            payload: payload
                         )
                         Haptics.success()
                         return
@@ -483,7 +643,7 @@ final class WebViewModel: ObservableObject {
 
                 if index + 1 < configs.count {
                     self.executeQueue(
-                        base64Image: base64Image,
+                        payload: payload,
                         configs: configs,
                         index: index + 1,
                         requestID: requestID,
@@ -515,10 +675,10 @@ final class WebViewModel: ObservableObject {
         Haptics.error()
     }
 
-    private func appendEntry(_ entry: AIAnswerEntry, snapshotBase64: String) {
+    private func appendEntry(_ entry: AIAnswerEntry, payload: CapturedPayload) {
         errorEntry = nil
         answerHistory.append(entry)
-        snapshotCache[entry.id] = snapshotBase64
+        snapshotCache[entry.id] = payload
         if answerHistory.count > maxHistoryCount {
             let overflow = answerHistory.count - maxHistoryCount
             for item in answerHistory.prefix(overflow) {

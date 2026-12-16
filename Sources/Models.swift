@@ -374,6 +374,7 @@ struct AIRequestConfig {
     let modelID: String
     let customEndpoint: String
     let quality: ImageQualityOption
+    let captureMode: CaptureMode
     let concise: Bool
     let customPrompt: String
     let detailedOverride: Bool
@@ -409,6 +410,7 @@ struct AIRequestConfig {
             modelID: modelID,
             customEndpoint: customEndpoint,
             quality: quality,
+            captureMode: captureMode,
             concise: concise,
             customPrompt: customPrompt,
             detailedOverride: detailed
@@ -505,6 +507,33 @@ enum ImageQualityOption: String, CaseIterable, Identifiable {
         case .fast: return 0.55
         case .balanced: return 0.68
         case .high: return 0.80
+        }
+    }
+}
+
+enum CaptureMode: String, CaseIterable, Identifiable {
+    case screenAndText
+    case screenOnly
+    case fullPage
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .screenAndText: return "Екран + текст"
+        case .screenOnly: return "Лише екран"
+        case .fullPage: return "Уся сторінка"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .screenAndText:
+            return "Знімок екрана + повний текст усієї сторінки (бачить варіанти нижче прокрутки, працює миттєво й без зайвих подій)."
+        case .screenOnly:
+            return "Тільки те, що зараз видно на екрані. Зручно, коли на сторінці багато питань одразу."
+        case .fullPage:
+            return "Повний довгий знімок усієї сторінки + її текст. Бачить навіть картинки й формули нижче екрана."
         }
     }
 }

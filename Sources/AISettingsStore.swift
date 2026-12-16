@@ -16,6 +16,10 @@ final class AISettingsStore: ObservableObject {
         didSet { defaults.set(imageQuality.rawValue, forKey: Keys.imageQuality) }
     }
 
+    @Published var captureMode: CaptureMode {
+        didSet { defaults.set(captureMode.rawValue, forKey: Keys.captureMode) }
+    }
+
     @Published var conciseMode: Bool {
         didSet { defaults.set(conciseMode, forKey: Keys.conciseMode) }
     }
@@ -54,6 +58,7 @@ final class AISettingsStore: ObservableObject {
         static let selectedProvider = "ai_provider"
         static let customEndpoint = "ai_custom_endpoint"
         static let imageQuality = "ai_image_quality"
+        static let captureMode = "ai_capture_mode"
         static let conciseMode = "ai_concise_mode"
         static let autoFallback = "ai_auto_fallback"
         static let customPrompt = "ai_custom_prompt"
@@ -87,6 +92,10 @@ final class AISettingsStore: ObservableObject {
         let savedQuality = defaults.string(forKey: Keys.imageQuality)
             .flatMap(ImageQualityOption.init(rawValue:)) ?? .balanced
         self.imageQuality = savedQuality
+
+        let savedCaptureMode = defaults.string(forKey: Keys.captureMode)
+            .flatMap(CaptureMode.init(rawValue:)) ?? .screenAndText
+        self.captureMode = savedCaptureMode
 
         self.conciseMode = defaults.object(forKey: Keys.conciseMode) != nil
             ? defaults.bool(forKey: Keys.conciseMode)
@@ -205,6 +214,7 @@ final class AISettingsStore: ObservableObject {
             modelID: resolvedModel.isEmpty ? provider.defaultModelID : resolvedModel,
             customEndpoint: customEndpoint.trimmingCharacters(in: .whitespacesAndNewlines),
             quality: imageQuality,
+            captureMode: captureMode,
             concise: conciseMode,
             customPrompt: customPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
             detailedOverride: detailed

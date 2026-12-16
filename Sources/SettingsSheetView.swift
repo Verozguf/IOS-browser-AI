@@ -377,6 +377,21 @@ struct SettingsSheetView: View {
             .padding(.vertical, 2)
 
             VStack(alignment: .leading, spacing: 8) {
+                Text("Що бачить ШІ")
+                    .font(.system(size: 14, weight: .medium))
+                Picker("Що бачить ШІ", selection: $aiSettings.captureMode) {
+                    ForEach(CaptureMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Text(aiSettings.captureMode.description)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.vertical, 2)
+
+            VStack(alignment: .leading, spacing: 8) {
                 Text("Якість знімка")
                     .font(.system(size: 14, weight: .medium))
                 Picker("Якість знімка", selection: $aiSettings.imageQuality) {
