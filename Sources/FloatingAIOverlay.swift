@@ -26,7 +26,9 @@ struct FloatingAIOverlay: View {
     @State private var origin: CGPoint?
     @State private var cardWidth: CGFloat?
     @State private var customBodyHeight: CGFloat?
-    @State private var isMinimized = false
+    @State private var manuallyMinimized = false
+    @State private var expandedEntryID: UUID?
+    @State private var keepExpandedOnHistoryNav = false
     @State private var didCopy = false
     @State private var copyFeedbackID = UUID()
     @State private var isPulsing = false
@@ -108,9 +110,14 @@ struct FloatingAIOverlay: View {
         return entry.provider.accentColor
     }
 
-    private func shouldStartMinimized(for entry: AIAnswerEntry?) -> Bool {
-        guard compactPillMode, let entry = entry else { return false }
-        return !entry.isError && !entry.isDetailed && !entry.isConsensus
+    /// Deterministic minimized state: eliminates SwiftUI onChange timing races so
+    /// compact mini-pill ("droplet") mode always renders as a tiny pill on Frame 1.
+    private var isShowingPill: Bool {
+        guard let currentEntry = entry else { return false }
+        if manuallyMinimized { return true }
+        guard compactPillMode else { return false }
+        if currentEntry.isError || currentEntry.isDetailed { return false }
+        return expandedEntryID != currentEntry.id
     }
 
     var body: some View {
@@ -126,7 +133,7 @@ struct FloatingAIOverlay: View {
                         .transition(.scale(scale: 0.90).combined(with: .opacity))
                 } else if let currentEntry = entry {
                     Group {
-                        if isMinimized {
+                        if isShowingPill {
                             minimizedPill(entry: currentEntry, in: geo.size)
                         } else {
                             expandedCard(entry: currentEntry, in: geo.size)
@@ -144,7 +151,7 @@ struct FloatingAIOverlay: View {
             .coordinateSpace(name: coordinateSpaceName)
             .animation(uiAnim, value: isLoading)
             .animation(uiAnim, value: entry?.id)
-            .animation(uiAnim, value: isMinimized)
+            .animation(uiAnim, value: isShowingPill)
             .animation(uiAnim, value: showFollowUpInput)
         }
         .allowsHitTesting(isVisible)
@@ -155,31 +162,36 @@ struct FloatingAIOverlay: View {
             }
         }
         .onChange(of: entry?.id) { newID in
-            if newID != nil {
-                didCopy = false
-                showFollowUpInput = false
-                followUpText = ""
-                isFollowUpFocused = false
-                if let entry = entry, (entry.isError || entry.isDetailed || entry.isConsensus) {
-                    isMinimized = false
+            didCopy = false
+            showFollowUpInput = false
+            followUpText = ""
+            isFollowUpFocused = false
+            manuallyMinimized = false
+            if let id = newID {
+                if keepExpandedOnHistoryNav {
+                    expandedEntryID = id
+                    keepExpandedOnHistoryNav = false
                 }
             } else {
-                isMinimized = false
+                expandedEntryID = nil
+                keepExpandedOnHistoryNav = false
             }
         }
         .onChange(of: isLoading) { loading in
             if loading {
+                manuallyMinimized = false
+                expandedEntryID = nil
+                keepExpandedOnHistoryNav = false
                 showFollowUpInput = false
                 isFollowUpFocused = false
-            } else if entry != nil {
-                isMinimized = shouldStartMinimized(for: entry)
+            } else {
                 didCopy = false
             }
         }
-        .onChange(of: compactPillMode) { enabled in
-            if entry != nil && !isLoading {
-                isMinimized = enabled ? shouldStartMinimized(for: entry) : false
-            }
+        .onChange(of: compactPillMode) { _ in
+            manuallyMinimized = false
+            expandedEntryID = nil
+            keepExpandedOnHistoryNav = false
         }
     }
 
@@ -204,7 +216,7 @@ struct FloatingAIOverlay: View {
     }
 
     private func activeCardSize(in container: CGSize) -> CGSize {
-        if !isLoading && entry != nil && !isMinimized {
+        if !isLoading && entry != nil && !isShowingPill {
             return CGSize(
                 width: effectiveWidth(in: container),
                 height: effectiveBodyHeight(in: container) + chromeVerticalOverhead
@@ -230,7 +242,7 @@ struct FloatingAIOverlay: View {
     private func clampedOrigin(in container: CGSize) -> CGPoint {
         let currentSize = activeCardSize(in: container)
         let cardW = min(currentSize.width, max(1, container.width - edgePadding * 2))
-        let defaultX = (compactPillMode && isMinimized)
+        let defaultX = (compactPillMode && isShowingPill)
             ? max(edgePadding, container.width - cardW - edgePadding)
             : (container.width - cardW) / 2
         let raw = origin ?? CGPoint(x: defaultX, y: 10)
@@ -395,21 +407,40 @@ struct FloatingAIOverlay: View {
         return entry.provider.iconName
     }
 
+    private func pillPreviewText(for entry: AIAnswerEntry) -> String {
+        if entry.isConsensus {
+            let lines = entry.text
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if let firstAnswer = lines.first(where: {
+                !$0.hasPrefix("✅") && !$0.hasPrefix("⚖️") && !$0.hasPrefix("▸")
+            }) {
+                return firstAnswer
+            }
+        }
+        return entry.text
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func minimizedPill(entry: AIAnswerEntry, in container: CGSize) -> some View {
         let tint = entryTint(for: entry)
+        let preview = pillPreviewText(for: entry)
 
-        return HStack(spacing: compactPillMode ? 6 : 7) {
+        return HStack(spacing: compactPillMode ? 5 : 7) {
             Button(action: {
                 Haptics.light()
-                isMinimized = false
+                manuallyMinimized = false
+                expandedEntryID = entry.id
             }) {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Image(systemName: entryIconName(for: entry))
-                        .font(.system(size: compactPillMode ? 11.5 : 12, weight: .semibold))
+                        .font(.system(size: compactPillMode ? 10.5 : 12, weight: .semibold))
                         .foregroundColor(tint)
 
-                    Text(entry.text.replacingOccurrences(of: "\n", with: " "))
-                        .font(.system(size: compactPillMode ? 12.5 : 13, weight: .semibold))
+                    Text(preview)
+                        .font(.system(size: compactPillMode ? 12 : 13, weight: .semibold))
                         .foregroundColor(.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -425,15 +456,15 @@ struct FloatingAIOverlay: View {
 
             Button(action: onClose) {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: compactPillMode ? 15 : 16))
-                    .foregroundColor(.secondary.opacity(0.85))
+                    .font(.system(size: compactPillMode ? 13.5 : 16))
+                    .foregroundColor(.secondary.opacity(0.75))
             }
             .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.86))
             .accessibilityLabel("Закрити")
         }
-        .padding(.horizontal, compactPillMode ? 9 : 11)
-        .padding(.vertical, compactPillMode ? 6 : 7)
-        .frame(maxWidth: min(container.width - 32, compactPillMode ? 210 : 236))
+        .padding(.horizontal, compactPillMode ? 8 : 11)
+        .padding(.vertical, compactPillMode ? 5 : 7)
+        .frame(maxWidth: min(container.width - 40, compactPillMode ? 148 : 236))
         .background(AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .ultraThin))
         .clipShape(Capsule())
         .overlay(
@@ -493,7 +524,8 @@ struct FloatingAIOverlay: View {
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) {
                             Haptics.light()
-                            isMinimized = true
+                            manuallyMinimized = true
+                            expandedEntryID = nil
                         }
 
                         if !entry.isError {
@@ -533,7 +565,8 @@ struct FloatingAIOverlay: View {
                             label: "Згорнути"
                         ) {
                             Haptics.light()
-                            isMinimized = true
+                            manuallyMinimized = true
+                            expandedEntryID = nil
                         }
 
                         headerIconButton(
@@ -586,7 +619,10 @@ struct FloatingAIOverlay: View {
                     HStack(spacing: 5) {
                         if historyCount > 1 {
                             HStack(spacing: 3) {
-                                Button(action: onHistoryPrev) {
+                                Button(action: {
+                                    keepExpandedOnHistoryNav = true
+                                    onHistoryPrev()
+                                }) {
                                     Image(systemName: "chevron.left")
                                         .font(.system(size: 10, weight: .bold))
                                         .frame(width: 20, height: 20)
@@ -599,7 +635,10 @@ struct FloatingAIOverlay: View {
                                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                     .foregroundColor(.secondary)
 
-                                Button(action: onHistoryNext) {
+                                Button(action: {
+                                    keepExpandedOnHistoryNav = true
+                                    onHistoryNext()
+                                }) {
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 10, weight: .bold))
                                         .frame(width: 20, height: 20)
