@@ -515,25 +515,52 @@ enum CaptureMode: String, CaseIterable, Identifiable {
     case screenAndText
     case screenOnly
     case fullPage
+    case textOnly
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .screenAndText: return "Гібрид"
+        case .screenOnly: return "Екран"
+        case .fullPage: return "Сторінка"
+        case .textOnly: return "Текст"
+        }
+    }
+
+    var menuTitle: String {
+        switch self {
         case .screenAndText: return "Екран + текст"
         case .screenOnly: return "Лише екран"
         case .fullPage: return "Уся сторінка"
+        case .textOnly: return "Лише текст (швидко)"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .screenAndText: return "doc.viewfinder"
+        case .screenOnly: return "iphone"
+        case .fullPage: return "doc.richtext"
+        case .textOnly: return "bolt.horizontal.fill"
         }
     }
 
     var description: String {
         switch self {
         case .screenAndText:
-            return "Знімок екрана + повний текст усієї сторінки (бачить варіанти нижче прокрутки, працює миттєво й без зайвих подій)."
+            return "Знімок екрана + повний текст усієї сторінки (бачить варіанти нижче прокрутки, миттєво й без зайвих подій)."
         case .screenOnly:
             return "Тільки те, що зараз видно на екрані. Зручно, коли на сторінці багато питань одразу."
         case .fullPage:
             return "Повний довгий знімок усієї сторінки + її текст. Бачить навіть картинки й формули нижче екрана."
+        case .textOnly:
+            return "Тільки текст сторінки без фото (~2 КБ). Ультрашвидка відповідь навіть при слабкому інтернеті."
         }
     }
+}
+
+struct AIFollowUpContext {
+    let previousAnswer: String
+    let userQuestion: String
 }

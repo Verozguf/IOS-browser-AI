@@ -6,6 +6,7 @@ struct BypassWebView: UIViewRepresentable {
     @ObservedObject var viewModel: WebViewModel
     let initialURL: URL
     let pageZoomPercent: Int
+    let enhancedAntiCheat: Bool
 
     private static let bypassScript = """
     (function() {
@@ -42,18 +43,82 @@ struct BypassWebView: UIViewRepresentable {
     })();
     """
 
+    private static let enhancedBypassScript = """
+    (function() {
+        try {
+            Document.prototype.hasFocus = function() { return true; };
+            document.hasFocus = function() { return true; };
+        } catch (e) {}
+
+        const docBlockedEvents = ['mouseleave', 'mouseout', 'copy', 'cut', 'selectstart', 'contextmenu'];
+        const prevAddEventListener = EventTarget.prototype.addEventListener;
+        EventTarget.prototype.addEventListener = function(type, listener, options) {
+            if (docBlockedEvents.includes(type) &&
+                (this === window || this === document || this === document.documentElement || this === document.body)) {
+                return;
+            }
+            return prevAddEventListener.call(this, type, listener, options);
+        };
+
+        const unlockSelectionAndClipboard = () => {
+            try {
+                document.oncopy = null;
+                document.oncut = null;
+                document.onpaste = null;
+                document.onselectstart = null;
+                document.oncontextmenu = null;
+                if (document.body) {
+                    document.body.oncopy = null;
+                    document.body.oncut = null;
+                    document.body.onpaste = null;
+                    document.body.onselectstart = null;
+                    document.body.oncontextmenu = null;
+                }
+                if (!document.getElementById('__bypass_unlock_select_style')) {
+                    const style = document.createElement('style');
+                    style.id = '__bypass_unlock_select_style';
+                    style.textContent = '* { -webkit-user-select: auto !important; user-select: auto !important; -webkit-touch-callout: default !important; }';
+                    (document.head || document.documentElement).appendChild(style);
+                }
+            } catch (e) {}
+        };
+
+        if (document.readyState === 'loading') {
+            prevAddEventListener.call(document, 'DOMContentLoaded', unlockSelectionAndClipboard, { once: true });
+        } else {
+            unlockSelectionAndClipboard();
+        }
+    })();
+    """
+
+    private static func installUserScripts(on controller: WKUserContentController, enhanced: Bool) {
+        controller.removeAllUserScripts()
+        controller.addUserScript(
+            WKUserScript(
+                source: bypassScript,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false
+            )
+        )
+        if enhanced {
+            controller.addUserScript(
+                WKUserScript(
+                    source: enhancedBypassScript,
+                    injectionTime: .atDocumentStart,
+                    forMainFrameOnly: false
+                )
+            )
+        }
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator(viewModel: viewModel)
     }
 
     func makeUIView(context: Context) -> WKWebView {
         let userContentController = WKUserContentController()
-        let script = WKUserScript(
-            source: Self.bypassScript,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: false
-        )
-        userContentController.addUserScript(script)
+        Self.installUserScripts(on: userContentController, enhanced: enhancedAntiCheat)
+        context.coordinator.appliedEnhancedAntiCheat = enhancedAntiCheat
 
         let config = WKWebViewConfiguration()
         config.userContentController = userContentController
@@ -91,12 +156,20 @@ struct BypassWebView: UIViewRepresentable {
         if abs(uiView.pageZoom - desiredZoom) > 0.005 {
             uiView.pageZoom = desiredZoom
         }
+        if context.coordinator.appliedEnhancedAntiCheat != enhancedAntiCheat {
+            context.coordinator.appliedEnhancedAntiCheat = enhancedAntiCheat
+            Self.installUserScripts(
+                on: uiView.configuration.userContentController,
+                enhanced: enhancedAntiCheat
+            )
+        }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         private let viewModel: WebViewModel
         private weak var observedWebView: WKWebView?
         private var observations: [NSKeyValueObservation] = []
+        var appliedEnhancedAntiCheat = true
 
         init(viewModel: WebViewModel) {
             self.viewModel = viewModel

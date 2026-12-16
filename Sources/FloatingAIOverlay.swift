@@ -13,6 +13,7 @@ struct FloatingAIOverlay: View {
     let onCancel: () -> Void
     let onRetry: () -> Void
     let onExplainMore: () -> Void
+    let onFollowUp: (String) -> Void
     let onHistoryPrev: () -> Void
     let onHistoryNext: () -> Void
     let onCopied: () -> Void
@@ -25,6 +26,9 @@ struct FloatingAIOverlay: View {
     @State private var didCopy = false
     @State private var copyFeedbackID = UUID()
     @State private var isPulsing = false
+    @State private var showFollowUpInput = false
+    @State private var followUpText = ""
+    @FocusState private var isFollowUpFocused: Bool
 
     @State private var measuredTextHeight: CGFloat = 22
     @State private var renderedCardSize: CGSize = CGSize(width: 240, height: 86)
@@ -51,11 +55,12 @@ struct FloatingAIOverlay: View {
 
     private var showFooterRow: Bool {
         guard let entry = entry, !entry.isError else { return false }
-        return historyCount > 1 || !entry.isDetailed
+        return true
     }
 
     private var chromeVerticalOverhead: CGFloat {
-        showFooterRow ? 84 : 54
+        if !showFooterRow { return 54 }
+        return showFollowUpInput ? 124 : 84
     }
 
     private var activeTint: Color {
@@ -86,7 +91,7 @@ struct FloatingAIOverlay: View {
                     }
                     .background(sizeReader)
                     .scaleEffect(isDragging ? 1.015 : 1.0)
-                    .opacity(isDragging || isResizing ? max(cardOpacity, 0.92) : cardOpacity)
+                    .opacity(isDragging || isResizing || showFollowUpInput ? max(cardOpacity, 0.94) : cardOpacity)
                     .offset(clampedOffset(in: geo.size))
                     .transition(.scale(scale: 0.92).combined(with: .opacity))
                 }
@@ -96,6 +101,7 @@ struct FloatingAIOverlay: View {
             .animation(.spring(response: 0.30, dampingFraction: 0.82), value: isLoading)
             .animation(.spring(response: 0.30, dampingFraction: 0.82), value: entry?.id)
             .animation(.spring(response: 0.28, dampingFraction: 0.84), value: isMinimized)
+            .animation(.spring(response: 0.24, dampingFraction: 0.84), value: showFollowUpInput)
             .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
         }
         .allowsHitTesting(isVisible)
@@ -108,10 +114,16 @@ struct FloatingAIOverlay: View {
             if newID != nil {
                 isMinimized = false
                 didCopy = false
+                showFollowUpInput = false
+                followUpText = ""
+                isFollowUpFocused = false
             }
         }
         .onChange(of: isLoading) { loading in
-            if !loading && entry != nil {
+            if loading {
+                showFollowUpInput = false
+                isFollowUpFocused = false
+            } else if entry != nil {
                 isMinimized = false
                 didCopy = false
             }
@@ -519,6 +531,35 @@ struct FloatingAIOverlay: View {
 
                         Spacer(minLength: 4)
 
+                        Button(action: {
+                            Haptics.light()
+                            showFollowUpInput.toggle()
+                            if showFollowUpInput {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                                    isFollowUpFocused = true
+                                }
+                            } else {
+                                isFollowUpFocused = false
+                            }
+                        }) {
+                            HStack(spacing: 3) {
+                                Image(systemName: showFollowUpInput ? "bubble.left.fill" : "bubble.left")
+                                    .font(.system(size: 10, weight: .semibold))
+                                if width >= 250 || entry.isDetailed {
+                                    Text("Уточнити")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .lineLimit(1)
+                                }
+                            }
+                            .foregroundColor(showFollowUpInput ? .white : tint)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(showFollowUpInput ? tint : tint.opacity(0.14))
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.92))
+                        .accessibilityLabel("Уточнити відповідь")
+
                         if !entry.isError && !entry.isDetailed {
                             Button(action: {
                                 Haptics.light()
@@ -543,6 +584,39 @@ struct FloatingAIOverlay: View {
                     .padding(.leading, 10)
                     .padding(.trailing, 24)
                     .padding(.vertical, 5)
+
+                    if showFollowUpInput {
+                        HStack(spacing: 6) {
+                            TextField("Уточнити (напр. перевір ще раз)...", text: $followUpText)
+                                .font(.system(size: 13))
+                                .submitLabel(.send)
+                                .focused($isFollowUpFocused)
+                                .onSubmit {
+                                    submitFollowUp()
+                                }
+
+                            Button(action: submitFollowUp) {
+                                Image(systemName: "arrow.up.circle.fill")
+                                    .font(.system(size: 20))
+                                    .foregroundColor(
+                                        followUpText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                            ? .secondary.opacity(0.4)
+                                            : tint
+                                    )
+                            }
+                            .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.88))
+                            .disabled(followUpText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityLabel("Надіслати уточнення")
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color(uiColor: .secondarySystemFill))
+                        .clipShape(Capsule())
+                        .padding(.leading, 8)
+                        .padding(.trailing, 24)
+                        .padding(.bottom, 7)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
             }
 
@@ -592,6 +666,15 @@ struct FloatingAIOverlay: View {
         }
         .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.84))
         .accessibilityLabel(label)
+    }
+
+    private func submitFollowUp() {
+        let trimmed = followUpText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        followUpText = ""
+        showFollowUpInput = false
+        isFollowUpFocused = false
+        onFollowUp(trimmed)
     }
 }
 

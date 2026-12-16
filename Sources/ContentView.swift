@@ -11,6 +11,9 @@ struct ContentView: View {
     @State private var isTopBarCollapsed = false
     @State private var isEditingURL = false
     @State private var urlInput = ""
+    @State private var isCroppingRegion = false
+    @State private var isStealthActive = false
+    @State private var lastShakeAt: TimeInterval = 0
 
     private var initialSiteURL: URL {
         let first = aiSettings.bookmarks.first?.urlString ?? BookmarkSite.naurok.urlString
@@ -37,14 +40,15 @@ struct ContentView: View {
 
             PageProgressBar(
                 progressModel: viewModel.progressModel,
-                accentColor: aiSettings.selectedProvider.accentColor
+                accentColor: isStealthActive ? .accentColor : aiSettings.selectedProvider.accentColor
             )
 
             ZStack(alignment: .topLeading) {
                 BypassWebView(
                     viewModel: viewModel,
                     initialURL: initialSiteURL,
-                    pageZoomPercent: aiSettings.pageZoomPercent
+                    pageZoomPercent: aiSettings.pageZoomPercent,
+                    enhancedAntiCheat: aiSettings.enhancedAntiCheat
                 )
 
                 FloatingAIOverlay(
@@ -62,6 +66,7 @@ struct ContentView: View {
                     },
                     onRetry: { triggerAIAnalysis() },
                     onExplainMore: { triggerExplainMore() },
+                    onFollowUp: { question in triggerFollowUp(question) },
                     onHistoryPrev: { viewModel.navigateHistory(delta: -1) },
                     onHistoryNext: { viewModel.navigateHistory(delta: 1) },
                     onCopied: { viewModel.ignoreCurrentClipboard() },
@@ -70,8 +75,31 @@ struct ContentView: View {
                         viewModel.dismissAnswer()
                     }
                 )
+                .opacity(isStealthActive ? 0 : 1)
+                .allowsHitTesting(!isStealthActive)
 
-                if let suggestion = viewModel.clipboardSuggestion {
+                if isCroppingRegion && !isStealthActive {
+                    CropSelectionOverlay(
+                        provider: aiSettings.selectedProvider,
+                        onConfirm: { rect in
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                isCroppingRegion = false
+                            }
+                            viewModel.analyzeCroppedRegion(
+                                rect: rect,
+                                configs: aiSettings.requestQueue(detailed: false)
+                            )
+                        },
+                        onCancel: {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                isCroppingRegion = false
+                            }
+                        }
+                    )
+                    .transition(.opacity)
+                }
+
+                if !isStealthActive && !isCroppingRegion, let suggestion = viewModel.clipboardSuggestion {
                     ClipboardSuggestionBanner(
                         suggestion: suggestion,
                         accentColor: aiSettings.selectedProvider.accentColor,
@@ -93,22 +121,36 @@ struct ContentView: View {
                 }
             }
             .animation(.spring(response: 0.30, dampingFraction: 0.84), value: viewModel.clipboardSuggestion)
+            .animation(.easeInOut(duration: 0.20), value: isCroppingRegion)
+            .animation(.easeInOut(duration: 0.18), value: isStealthActive)
 
             BottomActionBar(
                 viewModel: viewModel,
                 aiSettings: aiSettings,
                 isTopBarCollapsed: isTopBarCollapsed,
+                isStealthActive: isStealthActive,
                 onExpandTopBar: {
                     withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                         isTopBarCollapsed = false
                     }
                 },
                 onAnalyze: { triggerAIAnalysis() },
+                onStartCrop: {
+                    Haptics.light()
+                    isEditingURL = false
+                    viewModel.dismissAnswer()
+                    withAnimation(.easeInOut(duration: 0.20)) {
+                        isCroppingRegion = true
+                    }
+                },
                 onShowLastAnswer: {
                     if !viewModel.answerHistory.isEmpty {
                         Haptics.light()
                         viewModel.showAnswerHistory()
                     }
+                },
+                onExitStealth: {
+                    exitStealthMode()
                 },
                 onOpenSettings: {
                     Haptics.light()
@@ -136,14 +178,56 @@ struct ContentView: View {
         .onChange(of: scenePhase) { phase in
             if phase == .active {
                 aiSettings.applyIdleTimerSetting()
-                viewModel.checkClipboardIfNeeded()
+                if !isStealthActive {
+                    viewModel.checkClipboardIfNeeded()
+                }
             }
         }
+        .onChange(of: aiSettings.stealthShakeEnabled) { enabled in
+            if !enabled && isStealthActive {
+                exitStealthMode()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in
+            handleDeviceShake()
+        }
+    }
+
+    private func handleDeviceShake() {
+        guard aiSettings.stealthShakeEnabled else { return }
+        let now = Date().timeIntervalSince1970
+        guard now - lastShakeAt > 0.65 else { return }
+        lastShakeAt = now
+
+        if isStealthActive {
+            exitStealthMode()
+        } else {
+            enterStealthMode()
+        }
+    }
+
+    private func enterStealthMode() {
+        isCroppingRegion = false
+        showSettings = false
+        viewModel.dismissClipboardSuggestion()
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        withAnimation(.easeInOut(duration: 0.16)) {
+            isStealthActive = true
+        }
+        Haptics.light()
+    }
+
+    private func exitStealthMode() {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            isStealthActive = false
+        }
+        Haptics.selection()
     }
 
     private func triggerAIAnalysis() {
         Haptics.medium()
         isEditingURL = false
+        isCroppingRegion = false
         viewModel.analyzeScreen(configs: aiSettings.requestQueue(detailed: false))
     }
 
@@ -152,6 +236,15 @@ struct ContentView: View {
         viewModel.explainMore(
             for: viewModel.currentEntry?.id,
             configs: aiSettings.requestQueue(detailed: true)
+        )
+    }
+
+    private func triggerFollowUp(_ question: String) {
+        Haptics.medium()
+        viewModel.askFollowUp(
+            for: viewModel.currentEntry,
+            question: question,
+            configs: aiSettings.requestQueue(detailed: false)
         )
     }
 }
@@ -460,9 +553,12 @@ private struct BottomActionBar: View {
     @ObservedObject var viewModel: WebViewModel
     @ObservedObject var aiSettings: AISettingsStore
     let isTopBarCollapsed: Bool
+    let isStealthActive: Bool
     let onExpandTopBar: () -> Void
     let onAnalyze: () -> Void
+    let onStartCrop: () -> Void
     let onShowLastAnswer: () -> Void
+    let onExitStealth: () -> Void
     let onOpenSettings: () -> Void
 
     @State private var isHaloPulsing = false
@@ -475,6 +571,10 @@ private struct BottomActionBar: View {
 
     private var activeProvider: AIProvider {
         aiSettings.selectedProvider
+    }
+
+    private var shouldDisguiseCenter: Bool {
+        isStealthActive && aiSettings.stealthHideAIButton
     }
 
     var body: some View {
@@ -506,16 +606,45 @@ private struct BottomActionBar: View {
                 .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
 
-            // Center swipeable AI switcher + trigger zone
-            VStack(spacing: 4) {
-                aiTriggerButton
-                    .offset(x: swipeOffset)
+            if shouldDisguiseCenter {
+                // Disguised neutral browser indicator during Stealth Mode
+                HStack(spacing: 5) {
+                    Image(systemName: viewModel.isSecureConnection ? "lock.fill" : "globe")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(.secondary)
+                    Text(viewModel.displayAddress)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.horizontal, 12)
+                .frame(minWidth: 96, maxWidth: 170, minHeight: 34, maxHeight: 34)
+                .background(Color(uiColor: .secondarySystemFill))
+                .clipShape(Capsule())
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    Haptics.light()
+                    viewModel.reloadOrStop()
+                }
+                .onLongPressGesture(minimumDuration: 0.7) {
+                    onExitStealth()
+                }
+                .transition(.opacity)
+            } else {
+                // Center swipeable AI switcher + trigger zone
+                VStack(spacing: 4) {
+                    aiTriggerButton
+                        .offset(x: swipeOffset)
 
-                providerDotsRow
+                    providerDotsRow
+                }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .highPriorityGesture(providerSwipeGesture)
+                .transition(.opacity)
             }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-            .highPriorityGesture(providerSwipeGesture)
 
             navButton(
                 systemName: viewModel.isPageLoading ? "xmark" : "arrow.clockwise",
@@ -532,7 +661,7 @@ private struct BottomActionBar: View {
                         .foregroundColor(.primary)
                         .frame(width: 38, height: 38)
 
-                    if !aiSettings.isActiveProviderConfigured {
+                    if !aiSettings.isActiveProviderConfigured && !isStealthActive {
                         Circle()
                             .fill(Color.orange)
                             .frame(width: 8, height: 8)
@@ -555,6 +684,7 @@ private struct BottomActionBar: View {
             alignment: .top
         )
         .animation(.spring(response: 0.28, dampingFraction: 0.84), value: isTopBarCollapsed)
+        .animation(.easeInOut(duration: 0.18), value: shouldDisguiseCenter)
         .onChange(of: viewModel.isLoadingAI) { loading in
             isHaloPulsing = loading
         }
@@ -742,6 +872,28 @@ private struct BottomActionBar: View {
         .disabled(viewModel.isLoadingAI)
         .contentShape(Capsule())
         .contextMenu {
+            Button(action: onStartCrop) {
+                Label("Виділити область екрана", systemImage: "crop")
+            }
+
+            Menu {
+                ForEach(CaptureMode.allCases) { mode in
+                    Button(action: {
+                        Haptics.selection()
+                        aiSettings.captureMode = mode
+                    }) {
+                        Label(
+                            mode.menuTitle,
+                            systemImage: aiSettings.captureMode == mode ? "checkmark.circle.fill" : mode.iconName
+                        )
+                    }
+                }
+            } label: {
+                Label("Режим: \(aiSettings.captureMode.title)", systemImage: aiSettings.captureMode.iconName)
+            }
+
+            Divider()
+
             ForEach(AIProvider.allCases) { provider in
                 Button(action: {
                     Haptics.selection()
@@ -754,13 +906,16 @@ private struct BottomActionBar: View {
                     )
                 }
             }
+
             if !viewModel.answerHistory.isEmpty && !viewModel.isOverlayVisible {
                 Divider()
                 Button(action: onShowLastAnswer) {
                     Label("Показати історію відповідей (\(viewModel.answerHistory.count))", systemImage: "clock.arrow.circlepath")
                 }
             }
+
             Divider()
+
             Button(action: onOpenSettings) {
                 Label("Налаштування ШІ...", systemImage: "gearshape")
             }

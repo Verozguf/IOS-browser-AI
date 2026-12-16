@@ -635,6 +635,31 @@ struct SettingsSheetView: View {
                     .font(.system(size: 14, weight: .medium))
             }
 
+            Toggle(isOn: $aiSettings.enhancedAntiCheat) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Посилений обхід (Anti-Cheat v2)", systemImage: "shield.lefthalf.filled")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("hasFocus, блокування mouseleave, розблокування копіювання і виділення тексту.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Toggle(isOn: $aiSettings.stealthShakeEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Стелс-режим (струшування)", systemImage: "eye.slash.fill")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Струсіть iPhone, щоб миттєво сховати ШІ. Повторно — повернути назад.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if aiSettings.stealthShakeEnabled {
+                Toggle("Маскувати кнопку ШІ в стелсі", isOn: $aiSettings.stealthHideAIButton)
+                    .font(.system(size: 13.5))
+            }
+
             Button(role: .destructive, action: { showClearAlert = true }) {
                 HStack {
                     Label("Очистити кеш і cookies", systemImage: "trash")

@@ -54,6 +54,7 @@ enum AIService {
     static func buildRequest(
         base64Image: String?,
         pageText: String? = nil,
+        followUp: AIFollowUpContext? = nil,
         config: AIRequestConfig,
         pingTextOverride: String? = nil
     ) throws -> URLRequest {
@@ -65,30 +66,49 @@ enum AIService {
             throw AIServiceError.missingAPIKey(config.provider)
         }
 
+        let isPing = pingTextOverride != nil
+        let hasImage = base64Image != nil
         var prompt: String
+
         if let override = pingTextOverride {
             prompt = override
+        } else if let followUp = followUp {
+            let sourceNote = hasImage ? "Повернись до того ж завдання на скріншоті." : "Повернись до того ж завдання з тексту сторінки."
+            prompt = """
+            \(sourceNote)
+            Твоя попередня відповідь була:
+            \(followUp.previousAnswer)
+
+            Уточнення користувача: \(followUp.userQuestion)
+            Відповідай українською, чітко та по суті.
+            """
         } else if config.detailedOverride {
-            prompt = "На скріншоті тест або завдання. Дай чітке покрокове пояснення розв'язку та виділи фінальну правильну відповідь. Відповідай українською."
+            let intro = hasImage ? "На скріншоті тест або завдання." : "Нижче наведено текст тесту або завдання."
+            prompt = "\(intro) Дай чітке покрокове пояснення розв'язку та виділи фінальну правильну відповідь. Відповідай українською."
         } else if !config.customPrompt.isEmpty {
             prompt = config.customPrompt
         } else if config.concise {
-            prompt = "На скріншоті тест або завдання. Дай тільки правильну відповідь максимально коротко, без зайвих пояснень."
+            let intro = hasImage ? "На скріншоті тест або завдання." : "Нижче наведено текст тесту або завдання."
+            prompt = "\(intro) Дай тільки правильну відповідь максимально коротко, без зайвих пояснень."
         } else {
-            prompt = "На скріншоті тест або завдання. Вкажи правильну відповідь та дуже коротке пояснення (1–2 речення)."
+            let intro = hasImage ? "На скріншоті тест або завдання." : "Нижче наведено текст тесту або завдання."
+            prompt = "\(intro) Вкажи правильну відповідь та дуже коротке пояснення (1–2 речення)."
         }
 
-        if pingTextOverride == nil,
+        if !isPing,
            let extracted = pageText?.trimmingCharacters(in: .whitespacesAndNewlines),
            !extracted.isEmpty {
-            prompt += "\n\nПовний текст сторінки (може містити продовження питання або варіанти відповідей, що нижче екрана):\n---\n\(extracted)\n---"
+            let header = hasImage
+                ? "Повний текст сторінки (може містити продовження питання або варіанти відповідей, що нижче екрана):"
+                : "Текст сторінки:"
+            prompt += "\n\n\(header)\n---\n\(extracted)\n---"
         }
 
         switch config.provider {
         case .gemini:
             return try buildGeminiRequest(base64Image: base64Image, prompt: prompt, model: model, apiKey: key)
         case .anthropic:
-            return try buildAnthropicRequest(base64Image: base64Image, prompt: prompt, model: model, apiKey: key)
+            return try buildAnthropicRequest(base64Image: base64Image, prompt: prompt, model: model, apiKey: key, isPing: isPing)
         case .openrouter, .groq, .openai, .custom:
             return try buildOpenAICompatibleRequest(
                 provider: config.provider,
@@ -301,7 +321,8 @@ enum AIService {
         base64Image: String?,
         prompt: String,
         model: String,
-        apiKey: String
+        apiKey: String,
+        isPing: Bool
     ) throws -> URLRequest {
         guard let urlString = AIProvider.anthropic.endpointURLString,
               let url = URL(string: urlString) else {
@@ -323,7 +344,7 @@ enum AIService {
 
         let body: [String: Any] = [
             "model": model,
-            "max_tokens": base64Image == nil ? 64 : 1024,
+            "max_tokens": isPing ? 64 : 1024,
             "messages": [
                 [
                     "role": "user",

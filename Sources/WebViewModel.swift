@@ -41,7 +41,7 @@ final class WebProgressModel: ObservableObject {
 
 final class WebViewModel: ObservableObject {
     private struct CapturedPayload {
-        let base64Image: String
+        let base64Image: String?
         let pageText: String?
     }
 
@@ -304,7 +304,7 @@ final class WebViewModel: ObservableObject {
         errorEntry = nil
     }
 
-    func analyzeScreen(configs: [AIRequestConfig]) {
+    func analyzeScreen(configs: [AIRequestConfig], followUp: AIFollowUpContext? = nil) {
         guard let primary = configs.first else { return }
         guard validatePrimaryConfig(primary) else { return }
         guard let webView = webView else { return }
@@ -318,7 +318,15 @@ final class WebViewModel: ObservableObject {
         isOverlayVisible = false
         loadingProvider = primary.provider
         loadingModelBadge = primary.badgeText
-        loadingStatusText = primary.captureMode == .fullPage ? "Знімок сторінки..." : "Аналіз..."
+        if followUp != nil {
+            loadingStatusText = "Уточнення..."
+        } else {
+            switch primary.captureMode {
+            case .fullPage: loadingStatusText = "Знімок сторінки..."
+            case .textOnly: loadingStatusText = "Читаю текст..."
+            default: loadingStatusText = "Аналіз..."
+            }
+        }
 
         captureContent(
             from: webView,
@@ -327,13 +335,28 @@ final class WebViewModel: ObservableObject {
         ) { [weak self] image, alreadySized, pageText in
             guard let self = self else { return }
             guard self.activeRequestID == requestID else { return }
-            guard let image = image else {
-                self.presentError("Не вдалося зробити знімок екрана.", config: primary)
+
+            let hasText = !(pageText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            guard image != nil || hasText else {
+                self.presentError("Не вдалося отримати вміст сторінки.", config: primary)
                 return
             }
 
-            if self.loadingStatusText != "Аналіз..." {
+            if followUp == nil && self.loadingStatusText != "Аналіз..." {
                 self.loadingStatusText = "Аналіз..."
+            }
+
+            guard let image = image else {
+                let payload = CapturedPayload(base64Image: nil, pageText: pageText)
+                self.executeQueue(
+                    payload: payload,
+                    followUp: followUp,
+                    configs: configs,
+                    index: 0,
+                    requestID: requestID,
+                    firstErrorMessage: nil
+                )
+                return
             }
 
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -357,6 +380,71 @@ final class WebViewModel: ObservableObject {
                     guard self.activeRequestID == requestID else { return }
                     self.executeQueue(
                         payload: payload,
+                        followUp: followUp,
+                        configs: configs,
+                        index: 0,
+                        requestID: requestID,
+                        firstErrorMessage: nil
+                    )
+                }
+            }
+        }
+    }
+
+    func analyzeCroppedRegion(rect: CGRect, configs: [AIRequestConfig]) {
+        guard let primary = configs.first else { return }
+        guard validatePrimaryConfig(primary) else { return }
+        guard let webView = webView else { return }
+
+        let clampedRect = webView.bounds.intersection(rect)
+        guard clampedRect.width >= 20, clampedRect.height >= 20 else {
+            presentError("Виділена область занадто мала. Спробуйте ще раз.", config: primary)
+            return
+        }
+
+        currentTask?.cancel()
+        clipboardSuggestion = nil
+        errorEntry = nil
+        let requestID = UUID()
+        activeRequestID = requestID
+        isLoadingAI = true
+        isOverlayVisible = false
+        loadingProvider = primary.provider
+        loadingModelBadge = primary.badgeText
+        loadingStatusText = "Аналіз області..."
+
+        let snapshotConfig = WKSnapshotConfiguration()
+        snapshotConfig.rect = clampedRect
+        snapshotConfig.afterScreenUpdates = false
+
+        webView.takeSnapshot(with: snapshotConfig) { [weak self] image, _ in
+            guard let self = self else { return }
+            guard self.activeRequestID == requestID else { return }
+            guard let image = image else {
+                self.presentError("Не вдалося зробити знімок виділеної області.", config: primary)
+                return
+            }
+
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self = self else { return }
+                let optimizedImage = Self.downscaleImage(image, maxDimension: primary.quality.maxDimension)
+                guard let imageData = optimizedImage.jpegData(compressionQuality: primary.quality.jpegCompression) else {
+                    DispatchQueue.main.async {
+                        guard self.activeRequestID == requestID else { return }
+                        self.presentError("Не вдалося підготувати зображення.", config: primary)
+                    }
+                    return
+                }
+
+                let payload = CapturedPayload(
+                    base64Image: imageData.base64EncodedString(),
+                    pageText: nil
+                )
+                DispatchQueue.main.async {
+                    guard self.activeRequestID == requestID else { return }
+                    self.executeQueue(
+                        payload: payload,
+                        followUp: nil,
                         configs: configs,
                         index: 0,
                         requestID: requestID,
@@ -386,6 +474,7 @@ final class WebViewModel: ObservableObject {
 
             executeQueue(
                 payload: cachedPayload,
+                followUp: nil,
                 configs: detailedConfigs,
                 index: 0,
                 requestID: requestID,
@@ -396,12 +485,68 @@ final class WebViewModel: ObservableObject {
         }
     }
 
+    func askFollowUp(for entry: AIAnswerEntry?, question: String, configs: [AIRequestConfig]) {
+        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let primary = configs.first else { return }
+        let context = AIFollowUpContext(
+            previousAnswer: entry?.text ?? "",
+            userQuestion: trimmed
+        )
+
+        if let id = entry?.id, let cachedPayload = snapshotCache[id] {
+            guard validatePrimaryConfig(primary) else { return }
+            currentTask?.cancel()
+            clipboardSuggestion = nil
+            errorEntry = nil
+            let requestID = UUID()
+            activeRequestID = requestID
+            isLoadingAI = true
+            isOverlayVisible = false
+            loadingProvider = primary.provider
+            loadingModelBadge = primary.badgeText
+            loadingStatusText = "Уточнення..."
+
+            executeQueue(
+                payload: cachedPayload,
+                followUp: context,
+                configs: configs,
+                index: 0,
+                requestID: requestID,
+                firstErrorMessage: nil
+            )
+        } else {
+            analyzeScreen(configs: configs, followUp: context)
+        }
+    }
+
     private func captureContent(
         from webView: WKWebView,
         mode: CaptureMode,
         quality: ImageQualityOption,
         completion: @escaping (UIImage?, Bool, String?) -> Void
     ) {
+        let takeViewportSnapshot: (@escaping (UIImage?) -> Void) -> Void = { done in
+            let snapshotConfig = WKSnapshotConfiguration()
+            snapshotConfig.afterScreenUpdates = false
+            webView.takeSnapshot(with: snapshotConfig) { image, _ in
+                done(image)
+            }
+        }
+
+        if mode == .textOnly {
+            extractPageText(from: webView) { text in
+                if let text = text, !text.isEmpty {
+                    completion(nil, true, text)
+                } else {
+                    // Fallback to screenshot if the page has no extractable text (e.g. image-only test)
+                    takeViewportSnapshot { image in
+                        completion(image, false, nil)
+                    }
+                }
+            }
+            return
+        }
+
         let group = DispatchGroup()
         var capturedImage: UIImage?
         var alreadySized = false
@@ -409,16 +554,6 @@ final class WebViewModel: ObservableObject {
 
         // 1. Visual capture (visible viewport or full-page PDF render with safe fallback)
         group.enter()
-        let takeViewportSnapshot: () -> Void = {
-            let snapshotConfig = WKSnapshotConfiguration()
-            snapshotConfig.afterScreenUpdates = false
-            webView.takeSnapshot(with: snapshotConfig) { image, _ in
-                capturedImage = image
-                alreadySized = false
-                group.leave()
-            }
-        }
-
         if mode == .fullPage {
             let zoom = max(webView.pageZoom, 0.5)
             let scrollY = max(0, webView.scrollView.contentOffset.y / zoom)
@@ -438,16 +573,28 @@ final class WebViewModel: ObservableObject {
                                 alreadySized = true
                                 group.leave()
                             } else {
-                                takeViewportSnapshot()
+                                takeViewportSnapshot { image in
+                                    capturedImage = image
+                                    alreadySized = false
+                                    group.leave()
+                                }
                             }
                         }
                     }
                 case .failure:
-                    takeViewportSnapshot()
+                    takeViewportSnapshot { image in
+                        capturedImage = image
+                        alreadySized = false
+                        group.leave()
+                    }
                 }
             }
         } else {
-            takeViewportSnapshot()
+            takeViewportSnapshot { image in
+                capturedImage = image
+                alreadySized = false
+                group.leave()
+            }
         }
 
         // 2. Full-page DOM text extraction (instant, zero flicker, sees nested scroll containers)
@@ -556,6 +703,7 @@ final class WebViewModel: ObservableObject {
 
     private func executeQueue(
         payload: CapturedPayload,
+        followUp: AIFollowUpContext?,
         configs: [AIRequestConfig],
         index: Int,
         requestID: UUID,
@@ -582,12 +730,14 @@ final class WebViewModel: ObservableObject {
             request = try AIService.buildRequest(
                 base64Image: payload.base64Image,
                 pageText: payload.pageText,
+                followUp: followUp,
                 config: config
             )
         } catch {
             if index + 1 < configs.count {
                 executeQueue(
                     payload: payload,
+                    followUp: followUp,
                     configs: configs,
                     index: index + 1,
                     requestID: requestID,
@@ -644,6 +794,7 @@ final class WebViewModel: ObservableObject {
                 if index + 1 < configs.count {
                     self.executeQueue(
                         payload: payload,
+                        followUp: followUp,
                         configs: configs,
                         index: index + 1,
                         requestID: requestID,

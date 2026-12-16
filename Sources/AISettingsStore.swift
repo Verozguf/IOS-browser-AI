@@ -43,6 +43,18 @@ final class AISettingsStore: ObservableObject {
         }
     }
 
+    @Published var enhancedAntiCheat: Bool {
+        didSet { defaults.set(enhancedAntiCheat, forKey: Keys.enhancedAntiCheat) }
+    }
+
+    @Published var stealthShakeEnabled: Bool {
+        didSet { defaults.set(stealthShakeEnabled, forKey: Keys.stealthShakeEnabled) }
+    }
+
+    @Published var stealthHideAIButton: Bool {
+        didSet { defaults.set(stealthHideAIButton, forKey: Keys.stealthHideAIButton) }
+    }
+
     @Published var pageZoomPercent: Int {
         didSet { defaults.set(pageZoomPercent, forKey: Keys.pageZoomPercent) }
     }
@@ -64,6 +76,9 @@ final class AISettingsStore: ObservableObject {
         static let customPrompt = "ai_custom_prompt"
         static let cardOpacity = "ai_card_opacity"
         static let keepScreenAwake = "app_keep_screen_awake"
+        static let enhancedAntiCheat = "browser_enhanced_anticheat"
+        static let stealthShakeEnabled = "app_stealth_shake"
+        static let stealthHideAIButton = "app_stealth_hide_ai_button"
         static let pageZoomPercent = "browser_page_zoom"
         static let bookmarks = "browser_bookmarks_v1"
 
@@ -114,6 +129,18 @@ final class AISettingsStore: ObservableObject {
 
         self.keepScreenAwake = defaults.object(forKey: Keys.keepScreenAwake) != nil
             ? defaults.bool(forKey: Keys.keepScreenAwake)
+            : true
+
+        self.enhancedAntiCheat = defaults.object(forKey: Keys.enhancedAntiCheat) != nil
+            ? defaults.bool(forKey: Keys.enhancedAntiCheat)
+            : true
+
+        self.stealthShakeEnabled = defaults.object(forKey: Keys.stealthShakeEnabled) != nil
+            ? defaults.bool(forKey: Keys.stealthShakeEnabled)
+            : true
+
+        self.stealthHideAIButton = defaults.object(forKey: Keys.stealthHideAIButton) != nil
+            ? defaults.bool(forKey: Keys.stealthHideAIButton)
             : true
 
         let savedZoom = defaults.object(forKey: Keys.pageZoomPercent) != nil
