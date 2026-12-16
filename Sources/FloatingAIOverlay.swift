@@ -31,10 +31,26 @@ struct FloatingAIOverlay: View {
     @State private var followUpText = ""
     @FocusState private var isFollowUpFocused: Bool
 
+    private enum DragState: Equatable {
+        case inactive
+        case dragging(CGSize)
+
+        var translation: CGSize {
+            switch self {
+            case .inactive: return .zero
+            case .dragging(let delta): return delta
+            }
+        }
+
+        var isActive: Bool {
+            if case .dragging = self { return true }
+            return false
+        }
+    }
+
     @State private var measuredTextHeight: CGFloat = 22
     @State private var renderedCardSize: CGSize = CGSize(width: 240, height: 86)
-    @GestureState private var dragDelta: CGSize = .zero
-    @State private var isDraggingActive = false
+    @GestureState private var dragState: DragState = .inactive
     @State private var resizeStartSize: CGSize?
 
     private let coordinateSpaceName = "aiOverlaySpace"
@@ -48,7 +64,7 @@ struct FloatingAIOverlay: View {
     }
 
     private var isDragging: Bool {
-        isDraggingActive || dragDelta != .zero
+        dragState.isActive
     }
 
     private var isResizing: Bool {
@@ -59,6 +75,12 @@ struct FloatingAIOverlay: View {
         isLowPowerMode
             ? .easeOut(duration: 0.17)
             : .spring(response: 0.28, dampingFraction: 0.84)
+    }
+
+    private var dragScaleAnim: Animation {
+        isLowPowerMode
+            ? .easeOut(duration: 0.12)
+            : .spring(response: 0.20, dampingFraction: 0.80)
     }
 
     private var showFooterRow: Bool {
@@ -86,6 +108,7 @@ struct FloatingAIOverlay: View {
                     loadingPill(in: geo.size)
                         .background(sizeReader)
                         .scaleEffect(isDragging ? 1.025 : 1.0)
+                        .animation(dragScaleAnim, value: isDragging)
                         .opacity(min(max(cardOpacity + 0.05, 0.55), 1.0))
                         .offset(liveClampedOffset(in: geo.size))
                         .transition(.scale(scale: 0.90).combined(with: .opacity))
@@ -99,6 +122,7 @@ struct FloatingAIOverlay: View {
                     }
                     .background(sizeReader)
                     .scaleEffect(isDragging ? 1.012 : 1.0)
+                    .animation(dragScaleAnim, value: isDragging)
                     .opacity(isDragging || isResizing || showFollowUpInput ? max(cardOpacity, 0.94) : cardOpacity)
                     .offset(liveClampedOffset(in: geo.size))
                     .transition(.scale(scale: 0.93).combined(with: .opacity))
@@ -110,7 +134,6 @@ struct FloatingAIOverlay: View {
             .animation(uiAnim, value: entry?.id)
             .animation(uiAnim, value: isMinimized)
             .animation(uiAnim, value: showFollowUpInput)
-            .animation(isLowPowerMode ? .easeOut(duration: 0.12) : .spring(response: 0.20, dampingFraction: 0.80), value: isDragging)
         }
         .allowsHitTesting(isVisible)
         .onPreferenceChange(CardSizePreferenceKey.self) { newSize in
@@ -192,11 +215,12 @@ struct FloatingAIOverlay: View {
 
     private func liveClampedOffset(in container: CGSize) -> CGSize {
         let base = clampedOrigin(in: container)
-        if dragDelta == .zero {
+        let delta = dragState.translation
+        if delta == .zero {
             return CGSize(width: base.x, height: base.y)
         }
         let shifted = clampedPoint(
-            CGPoint(x: base.x + dragDelta.width, y: base.y + dragDelta.height),
+            CGPoint(x: base.x + delta.width, y: base.y + delta.height),
             in: container
         )
         return CGSize(width: shifted.x, height: shifted.y)
@@ -204,13 +228,8 @@ struct FloatingAIOverlay: View {
 
     private func dragGesture(in container: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 5, coordinateSpace: .named(coordinateSpaceName))
-            .updating($dragDelta) { value, state, _ in
-                state = value.translation
-            }
-            .onChanged { _ in
-                if !isDraggingActive {
-                    isDraggingActive = true
-                }
+            .updating($dragState) { value, state, _ in
+                state = .dragging(value.translation)
             }
             .onEnded { value in
                 let base = clampedOrigin(in: container)
@@ -218,7 +237,6 @@ struct FloatingAIOverlay: View {
                     CGPoint(x: base.x + value.translation.width, y: base.y + value.translation.height),
                     in: container
                 )
-                isDraggingActive = false
             }
     }
 

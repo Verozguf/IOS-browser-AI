@@ -377,7 +377,10 @@ private struct TopBrowserBar: View {
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
-        .background(AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .chromeBar))
+        .background(
+            AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .chromeBar)
+                .ignoresSafeArea(edges: .top)
+        )
         .overlay(
             Rectangle()
                 .fill(Color(uiColor: .separator).opacity(0.32))
@@ -695,7 +698,10 @@ private struct BottomActionBar: View {
         .padding(.horizontal, 8)
         .padding(.top, 7)
         .padding(.bottom, 5)
-        .background(AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .chromeBar))
+        .background(
+            AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .chromeBar)
+                .ignoresSafeArea(edges: .bottom)
+        )
         .overlay(
             Rectangle()
                 .fill(Color(uiColor: .separator).opacity(0.32))
