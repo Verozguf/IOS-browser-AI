@@ -224,6 +224,7 @@ struct BypassWebView: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.userContentController = userContentController
         config.allowsInlineMediaPlayback = true
+        config.suppressesIncrementalRendering = false
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -232,6 +233,7 @@ struct BypassWebView: UIViewRepresentable {
         webView.isOpaque = false
         webView.backgroundColor = .systemBackground
         webView.scrollView.backgroundColor = .systemBackground
+        webView.scrollView.decelerationRate = .normal
         webView.scrollView.keyboardDismissMode = .onDrag
         webView.pageZoom = CGFloat(min(max(pageZoomPercent, 70), 150)) / 100.0
 

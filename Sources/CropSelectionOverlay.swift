@@ -3,6 +3,7 @@ import UIKit
 
 struct CropSelectionOverlay: View {
     let provider: AIProvider
+    let isLowPowerMode: Bool
     let onConfirm: (CGRect) -> Void
     let onCancel: () -> Void
 
@@ -79,13 +80,13 @@ struct CropSelectionOverlay: View {
                 .padding(.leading, 12)
                 .padding(.trailing, 8)
                 .padding(.vertical, 7)
-                .background(.regularMaterial)
+                .background(AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .regular))
                 .clipShape(Capsule())
                 .overlay(
                     Capsule()
                         .stroke(provider.accentColor.opacity(0.32), lineWidth: 1)
                 )
-                .shadow(color: Color.black.opacity(0.22), radius: 12, x: 0, y: 4)
+                .shadow(color: Color.black.opacity(isLowPowerMode ? 0.14 : 0.22), radius: isLowPowerMode ? 5 : 12, x: 0, y: isLowPowerMode ? 2 : 4)
                 .padding(.horizontal, 14)
                 .padding(.top, 10)
                 .frame(maxWidth: .infinity, alignment: .top)
@@ -96,7 +97,7 @@ struct CropSelectionOverlay: View {
                         .transition(.scale(scale: 0.9).combined(with: .opacity))
                 }
             }
-            .animation(.spring(response: 0.24, dampingFraction: 0.84), value: hasValidSelection)
+            .animation(isLowPowerMode ? .easeOut(duration: 0.16) : .spring(response: 0.24, dampingFraction: 0.84), value: hasValidSelection)
         }
     }
 
@@ -116,7 +117,7 @@ struct CropSelectionOverlay: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.primary)
                     .frame(width: 34, height: 34)
-                    .background(.regularMaterial)
+                    .background(AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .regular))
                     .clipShape(Circle())
             }
             .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.9))

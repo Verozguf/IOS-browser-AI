@@ -10,6 +10,7 @@ struct FloatingAIOverlay: View {
     let historyIndex: Int
     let historyCount: Int
     let cardOpacity: Double
+    let isLowPowerMode: Bool
     let onCancel: () -> Void
     let onRetry: () -> Void
     let onExplainMore: () -> Void
@@ -32,7 +33,8 @@ struct FloatingAIOverlay: View {
 
     @State private var measuredTextHeight: CGFloat = 22
     @State private var renderedCardSize: CGSize = CGSize(width: 240, height: 86)
-    @State private var dragStartOrigin: CGPoint?
+    @GestureState private var dragDelta: CGSize = .zero
+    @State private var isDraggingActive = false
     @State private var resizeStartSize: CGSize?
 
     private let coordinateSpaceName = "aiOverlaySpace"
@@ -46,11 +48,17 @@ struct FloatingAIOverlay: View {
     }
 
     private var isDragging: Bool {
-        dragStartOrigin != nil
+        isDraggingActive || dragDelta != .zero
     }
 
     private var isResizing: Bool {
         resizeStartSize != nil
+    }
+
+    private var uiAnim: Animation {
+        isLowPowerMode
+            ? .easeOut(duration: 0.17)
+            : .spring(response: 0.28, dampingFraction: 0.84)
     }
 
     private var showFooterRow: Bool {
@@ -77,10 +85,10 @@ struct FloatingAIOverlay: View {
                 if isLoading {
                     loadingPill(in: geo.size)
                         .background(sizeReader)
-                        .scaleEffect(isDragging ? 1.03 : 1.0)
+                        .scaleEffect(isDragging ? 1.025 : 1.0)
                         .opacity(min(max(cardOpacity + 0.05, 0.55), 1.0))
-                        .offset(clampedOffset(in: geo.size))
-                        .transition(.scale(scale: 0.88).combined(with: .opacity))
+                        .offset(liveClampedOffset(in: geo.size))
+                        .transition(.scale(scale: 0.90).combined(with: .opacity))
                 } else if let currentEntry = entry {
                     Group {
                         if isMinimized {
@@ -90,22 +98,23 @@ struct FloatingAIOverlay: View {
                         }
                     }
                     .background(sizeReader)
-                    .scaleEffect(isDragging ? 1.015 : 1.0)
+                    .scaleEffect(isDragging ? 1.012 : 1.0)
                     .opacity(isDragging || isResizing || showFollowUpInput ? max(cardOpacity, 0.94) : cardOpacity)
-                    .offset(clampedOffset(in: geo.size))
-                    .transition(.scale(scale: 0.92).combined(with: .opacity))
+                    .offset(liveClampedOffset(in: geo.size))
+                    .transition(.scale(scale: 0.93).combined(with: .opacity))
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .coordinateSpace(name: coordinateSpaceName)
-            .animation(.spring(response: 0.30, dampingFraction: 0.82), value: isLoading)
-            .animation(.spring(response: 0.30, dampingFraction: 0.82), value: entry?.id)
-            .animation(.spring(response: 0.28, dampingFraction: 0.84), value: isMinimized)
-            .animation(.spring(response: 0.24, dampingFraction: 0.84), value: showFollowUpInput)
-            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
+            .animation(uiAnim, value: isLoading)
+            .animation(uiAnim, value: entry?.id)
+            .animation(uiAnim, value: isMinimized)
+            .animation(uiAnim, value: showFollowUpInput)
+            .animation(isLowPowerMode ? .easeOut(duration: 0.12) : .spring(response: 0.20, dampingFraction: 0.80), value: isDragging)
         }
         .allowsHitTesting(isVisible)
         .onPreferenceChange(CardSizePreferenceKey.self) { newSize in
+            guard !isDragging && !isResizing else { return }
             if newSize.width > 0 && newSize.height > 0 && newSize != renderedCardSize {
                 renderedCardSize = newSize
             }
@@ -160,7 +169,7 @@ struct FloatingAIOverlay: View {
         return renderedCardSize
     }
 
-    private func clampedOrigin(in container: CGSize) -> CGPoint {
+    private func clampedPoint(_ raw: CGPoint, in container: CGSize) -> CGPoint {
         let currentSize = activeCardSize(in: container)
         let cardW = min(currentSize.width, max(1, container.width - edgePadding * 2))
         let cardH = min(currentSize.height, max(1, container.height - edgePadding * 2))
@@ -168,50 +177,48 @@ struct FloatingAIOverlay: View {
         let maxX = max(edgePadding, container.width - cardW - edgePadding)
         let maxY = max(edgePadding, container.height - cardH - edgePadding)
 
-        let raw: CGPoint
-        if let saved = origin {
-            raw = saved
-        } else {
-            let centeredX = (container.width - cardW) / 2
-            raw = CGPoint(x: centeredX, y: 10)
-        }
-
         return CGPoint(
             x: min(max(raw.x, edgePadding), maxX),
             y: min(max(raw.y, edgePadding), maxY)
         )
     }
 
-    private func clampedOffset(in container: CGSize) -> CGSize {
-        let pt = clampedOrigin(in: container)
-        return CGSize(width: pt.x, height: pt.y)
+    private func clampedOrigin(in container: CGSize) -> CGPoint {
+        let currentSize = activeCardSize(in: container)
+        let cardW = min(currentSize.width, max(1, container.width - edgePadding * 2))
+        let raw = origin ?? CGPoint(x: (container.width - cardW) / 2, y: 10)
+        return clampedPoint(raw, in: container)
+    }
+
+    private func liveClampedOffset(in container: CGSize) -> CGSize {
+        let base = clampedOrigin(in: container)
+        if dragDelta == .zero {
+            return CGSize(width: base.x, height: base.y)
+        }
+        let shifted = clampedPoint(
+            CGPoint(x: base.x + dragDelta.width, y: base.y + dragDelta.height),
+            in: container
+        )
+        return CGSize(width: shifted.x, height: shifted.y)
     }
 
     private func dragGesture(in container: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 5, coordinateSpace: .named(coordinateSpaceName))
-            .onChanged { value in
-                let start: CGPoint
-                if let existing = dragStartOrigin {
-                    start = existing
-                } else {
-                    let initial = clampedOrigin(in: container)
-                    dragStartOrigin = initial
-                    start = initial
-                }
-
-                let currentSize = activeCardSize(in: container)
-                let cardW = min(currentSize.width, max(1, container.width - edgePadding * 2))
-                let cardH = min(currentSize.height, max(1, container.height - edgePadding * 2))
-                let maxX = max(edgePadding, container.width - cardW - edgePadding)
-                let maxY = max(edgePadding, container.height - cardH - edgePadding)
-
-                origin = CGPoint(
-                    x: min(max(start.x + value.translation.width, edgePadding), maxX),
-                    y: min(max(start.y + value.translation.height, edgePadding), maxY)
-                )
+            .updating($dragDelta) { value, state, _ in
+                state = value.translation
             }
-            .onEnded { _ in
-                dragStartOrigin = nil
+            .onChanged { _ in
+                if !isDraggingActive {
+                    isDraggingActive = true
+                }
+            }
+            .onEnded { value in
+                let base = clampedOrigin(in: container)
+                origin = clampedPoint(
+                    CGPoint(x: base.x + value.translation.width, y: base.y + value.translation.height),
+                    in: container
+                )
+                isDraggingActive = false
             }
     }
 
@@ -255,8 +262,9 @@ struct FloatingAIOverlay: View {
     private var glassBorderGradient: LinearGradient {
         LinearGradient(
             colors: [
-                Color.white.opacity(isResizing ? 0.55 : 0.32),
-                activeTint.opacity(isResizing ? 0.72 : 0.36)
+                Color.white.opacity(isResizing ? 0.65 : 0.42),
+                activeTint.opacity(isResizing ? 0.55 : 0.28),
+                activeTint.opacity(isResizing ? 0.78 : 0.46)
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
@@ -279,7 +287,9 @@ struct FloatingAIOverlay: View {
                     .scaleEffect(isPulsing ? 1.08 : 0.92)
             }
             .animation(
-                isPulsing ? .easeInOut(duration: 0.85).repeatForever(autoreverses: true) : .easeOut(duration: 0.15),
+                isPulsing
+                    ? .easeInOut(duration: isLowPowerMode ? 1.15 : 0.85).repeatForever(autoreverses: true)
+                    : .easeOut(duration: 0.15),
                 value: isPulsing
             )
             .onAppear { isPulsing = true }
@@ -306,13 +316,18 @@ struct FloatingAIOverlay: View {
         .padding(.leading, 8)
         .padding(.trailing, 10)
         .padding(.vertical, 6)
-        .background(.ultraThinMaterial)
+        .background(AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .ultraThin))
         .clipShape(Capsule())
         .overlay(
             Capsule()
                 .stroke(glassBorderGradient, lineWidth: 1)
         )
-        .shadow(color: loadingProvider.accentColor.opacity(0.18), radius: 12, x: 0, y: 5)
+        .shadow(
+            color: loadingProvider.accentColor.opacity(isLowPowerMode ? 0.14 : 0.22),
+            radius: isLowPowerMode ? 5 : 12,
+            x: 0,
+            y: isLowPowerMode ? 2 : 5
+        )
         .highPriorityGesture(dragGesture(in: container))
     }
 
@@ -355,13 +370,18 @@ struct FloatingAIOverlay: View {
         .padding(.horizontal, 11)
         .padding(.vertical, 7)
         .frame(maxWidth: min(container.width - 32, 236))
-        .background(.ultraThinMaterial)
+        .background(AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .ultraThin))
         .clipShape(Capsule())
         .overlay(
             Capsule()
                 .stroke(glassBorderGradient, lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(isDragging ? 0.24 : 0.16), radius: isDragging ? 16 : 10, x: 0, y: 5)
+        .shadow(
+            color: Color.black.opacity(isLowPowerMode ? 0.12 : (isDragging ? 0.22 : 0.15)),
+            radius: isLowPowerMode ? 5 : (isDragging ? 14 : 9),
+            x: 0,
+            y: isLowPowerMode ? 2 : 4
+        )
         .highPriorityGesture(dragGesture(in: container))
     }
 
@@ -636,17 +656,17 @@ struct FloatingAIOverlay: View {
                 .accessibilityLabel("Змінити розмір")
         }
         .frame(width: width)
-        .background(.ultraThinMaterial)
+        .background(AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .ultraThin))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(glassBorderGradient, lineWidth: isResizing ? 1.5 : 1)
         )
         .shadow(
-            color: Color.black.opacity(isDragging ? 0.24 : 0.16),
-            radius: isDragging ? 20 : 14,
+            color: Color.black.opacity(isLowPowerMode ? 0.14 : (isDragging ? 0.24 : 0.16)),
+            radius: isLowPowerMode ? 6 : (isDragging ? 18 : 13),
             x: 0,
-            y: isDragging ? 10 : 6
+            y: isLowPowerMode ? 3 : (isDragging ? 9 : 6)
         )
     }
 

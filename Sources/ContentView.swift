@@ -4,6 +4,7 @@ import UIKit
 struct ContentView: View {
     @StateObject private var viewModel = WebViewModel()
     @StateObject private var aiSettings = AISettingsStore()
+    @StateObject private var powerMonitor = PowerModeMonitor()
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -21,15 +22,18 @@ struct ContentView: View {
     }
 
     var body: some View {
+        let lowPower = powerMonitor.isLowPowerMode
+
         VStack(spacing: 0) {
             if !isTopBarCollapsed {
                 TopBrowserBar(
                     viewModel: viewModel,
                     bookmarks: aiSettings.bookmarks,
+                    isLowPowerMode: lowPower,
                     isEditingURL: $isEditingURL,
                     urlInput: $urlInput,
                     onCollapse: {
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                        withAnimation(powerMonitor.uiSpring) {
                             isEditingURL = false
                             isTopBarCollapsed = true
                         }
@@ -40,7 +44,8 @@ struct ContentView: View {
 
             PageProgressBar(
                 progressModel: viewModel.progressModel,
-                accentColor: isStealthActive ? .accentColor : aiSettings.selectedProvider.accentColor
+                accentColor: isStealthActive ? .accentColor : aiSettings.selectedProvider.accentColor,
+                isLowPowerMode: lowPower
             )
 
             ZStack(alignment: .topLeading) {
@@ -61,6 +66,7 @@ struct ContentView: View {
                     historyIndex: viewModel.currentHistoryIndex,
                     historyCount: viewModel.answerHistory.count,
                     cardOpacity: aiSettings.cardOpacity,
+                    isLowPowerMode: lowPower,
                     onCancel: {
                         Haptics.light()
                         viewModel.cancelAIRequest()
@@ -82,8 +88,9 @@ struct ContentView: View {
                 if isCroppingRegion && !isStealthActive {
                     CropSelectionOverlay(
                         provider: aiSettings.selectedProvider,
+                        isLowPowerMode: lowPower,
                         onConfirm: { rect in
-                            withAnimation(.easeOut(duration: 0.18)) {
+                            withAnimation(.easeOut(duration: 0.16)) {
                                 isCroppingRegion = false
                             }
                             viewModel.analyzeCroppedRegion(
@@ -92,7 +99,7 @@ struct ContentView: View {
                             )
                         },
                         onCancel: {
-                            withAnimation(.easeOut(duration: 0.18)) {
+                            withAnimation(.easeOut(duration: 0.16)) {
                                 isCroppingRegion = false
                             }
                         }
@@ -104,13 +111,14 @@ struct ContentView: View {
                     ClipboardSuggestionBanner(
                         suggestion: suggestion,
                         accentColor: aiSettings.selectedProvider.accentColor,
+                        isLowPowerMode: lowPower,
                         onApply: {
                             Haptics.medium()
                             viewModel.applyClipboardSuggestion()
                         },
                         onDismiss: {
                             Haptics.light()
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                            withAnimation(powerMonitor.snappySpring) {
                                 viewModel.dismissClipboardSuggestion()
                             }
                         }
@@ -121,17 +129,18 @@ struct ContentView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .animation(.spring(response: 0.30, dampingFraction: 0.84), value: viewModel.clipboardSuggestion)
-            .animation(.easeInOut(duration: 0.20), value: isCroppingRegion)
-            .animation(.easeInOut(duration: 0.18), value: isStealthActive)
+            .animation(powerMonitor.uiSpring, value: viewModel.clipboardSuggestion)
+            .animation(.easeInOut(duration: 0.18), value: isCroppingRegion)
+            .animation(.easeInOut(duration: 0.16), value: isStealthActive)
 
             BottomActionBar(
                 viewModel: viewModel,
                 aiSettings: aiSettings,
                 isTopBarCollapsed: isTopBarCollapsed,
                 isStealthActive: isStealthActive,
+                isLowPowerMode: lowPower,
                 onExpandTopBar: {
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                    withAnimation(powerMonitor.uiSpring) {
                         isTopBarCollapsed = false
                     }
                 },
@@ -140,7 +149,7 @@ struct ContentView: View {
                     Haptics.light()
                     isEditingURL = false
                     viewModel.dismissAnswer()
-                    withAnimation(.easeInOut(duration: 0.20)) {
+                    withAnimation(.easeInOut(duration: 0.18)) {
                         isCroppingRegion = true
                     }
                 },
@@ -212,14 +221,14 @@ struct ContentView: View {
         showSettings = false
         viewModel.dismissClipboardSuggestion()
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        withAnimation(.easeInOut(duration: 0.16)) {
+        withAnimation(.easeInOut(duration: 0.15)) {
             isStealthActive = true
         }
         Haptics.light()
     }
 
     private func exitStealthMode() {
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+        withAnimation(powerMonitor.uiSpring) {
             isStealthActive = false
         }
         Haptics.selection()
@@ -255,6 +264,7 @@ struct ContentView: View {
 private struct ClipboardSuggestionBanner: View {
     let suggestion: ClipboardSuggestion
     let accentColor: Color
+    let isLowPowerMode: Bool
     let onApply: () -> Void
     let onDismiss: () -> Void
 
@@ -296,13 +306,18 @@ private struct ClipboardSuggestionBanner: View {
         .padding(.leading, 8)
         .padding(.trailing, 10)
         .padding(.vertical, 7)
-        .background(.regularMaterial)
+        .background(AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .regular))
         .clipShape(Capsule())
         .overlay(
             Capsule()
                 .stroke(accentColor.opacity(0.32), lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.16), radius: 12, x: 0, y: 5)
+        .shadow(
+            color: Color.black.opacity(isLowPowerMode ? 0.12 : 0.16),
+            radius: isLowPowerMode ? 5 : 12,
+            x: 0,
+            y: isLowPowerMode ? 2 : 5
+        )
     }
 }
 
@@ -311,6 +326,7 @@ private struct ClipboardSuggestionBanner: View {
 private struct TopBrowserBar: View {
     @ObservedObject var viewModel: WebViewModel
     let bookmarks: [BookmarkSite]
+    let isLowPowerMode: Bool
     @Binding var isEditingURL: Bool
     @Binding var urlInput: String
     let onCollapse: () -> Void
@@ -361,14 +377,14 @@ private struct TopBrowserBar: View {
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
-        .background(.bar)
+        .background(AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .chromeBar))
         .overlay(
             Rectangle()
                 .fill(Color(uiColor: .separator).opacity(0.32))
                 .frame(height: 0.5),
             alignment: .bottom
         )
-        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isEditingURL)
+        .animation(isLowPowerMode ? .easeOut(duration: 0.16) : .spring(response: 0.28, dampingFraction: 0.86), value: isEditingURL)
         .onChange(of: isAddressFieldFocused) { focused in
             if !focused && isEditingURL {
                 isEditingURL = false
@@ -529,6 +545,7 @@ private struct TopBrowserBar: View {
 private struct PageProgressBar: View {
     @ObservedObject var progressModel: WebProgressModel
     let accentColor: Color
+    let isLowPowerMode: Bool
 
     var body: some View {
         GeometryReader { geometry in
@@ -539,12 +556,12 @@ private struct PageProgressBar: View {
                 endPoint: .trailing
             )
             .frame(width: geometry.size.width * CGFloat(clamped), height: 2.5)
-            .shadow(color: accentColor.opacity(0.45), radius: 3, x: 0, y: 0)
-            .animation(.easeOut(duration: 0.22), value: clamped)
+            .shadow(color: isLowPowerMode ? .clear : accentColor.opacity(0.45), radius: isLowPowerMode ? 0 : 3, x: 0, y: 0)
+            .animation(.easeOut(duration: isLowPowerMode ? 0.16 : 0.22), value: clamped)
         }
         .frame(height: progressModel.isVisible ? 2.5 : 0)
         .opacity(progressModel.isVisible ? 1 : 0)
-        .animation(.easeInOut(duration: 0.22), value: progressModel.isVisible)
+        .animation(.easeInOut(duration: 0.20), value: progressModel.isVisible)
     }
 }
 
@@ -555,6 +572,7 @@ private struct BottomActionBar: View {
     @ObservedObject var aiSettings: AISettingsStore
     let isTopBarCollapsed: Bool
     let isStealthActive: Bool
+    let isLowPowerMode: Bool
     let onExpandTopBar: () -> Void
     let onAnalyze: () -> Void
     let onStartCrop: () -> Void
@@ -677,18 +695,15 @@ private struct BottomActionBar: View {
         .padding(.horizontal, 8)
         .padding(.top, 7)
         .padding(.bottom, 5)
-        .background(.bar)
+        .background(AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .chromeBar))
         .overlay(
             Rectangle()
                 .fill(Color(uiColor: .separator).opacity(0.32))
                 .frame(height: 0.5),
             alignment: .top
         )
-        .animation(.spring(response: 0.28, dampingFraction: 0.84), value: isTopBarCollapsed)
-        .animation(.easeInOut(duration: 0.18), value: shouldDisguiseCenter)
-        .onChange(of: viewModel.isLoadingAI) { loading in
-            isHaloPulsing = loading
-        }
+        .animation(isLowPowerMode ? .easeOut(duration: 0.16) : .spring(response: 0.28, dampingFraction: 0.84), value: isTopBarCollapsed)
+        .animation(.easeInOut(duration: 0.16), value: shouldDisguiseCenter)
     }
 
     private var providerSwipeGesture: some Gesture {
@@ -855,19 +870,38 @@ private struct BottomActionBar: View {
             .clipShape(Capsule())
             .overlay(
                 Capsule()
-                    .stroke(Color.white.opacity(0.24), lineWidth: 0.8)
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.42), Color.white.opacity(0.10)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.9
+                    )
+            )
+            .background(
+                Group {
+                    if viewModel.isLoadingAI {
+                        Capsule()
+                            .stroke(activeProvider.accentColor.opacity(0.75), lineWidth: 2)
+                            .scaleEffect(isHaloPulsing ? 1.14 : 1.0)
+                            .opacity(isHaloPulsing ? 0.0 : 0.72)
+                            .animation(
+                                .easeOut(duration: isLowPowerMode ? 1.15 : 0.92).repeatForever(autoreverses: false),
+                                value: isHaloPulsing
+                            )
+                            .onAppear { isHaloPulsing = true }
+                            .onDisappear { isHaloPulsing = false }
+                    }
+                }
             )
             .shadow(
-                color: activeProvider.accentColor.opacity(isHaloPulsing ? 0.55 : 0.30),
-                radius: isHaloPulsing ? 12 : 6,
+                color: activeProvider.accentColor.opacity(isLowPowerMode ? 0.22 : 0.34),
+                radius: isLowPowerMode ? 4 : 7,
                 x: 0,
-                y: 3
+                y: isLowPowerMode ? 2 : 3
             )
-            .animation(.easeInOut(duration: 0.26), value: activeProvider)
-            .animation(
-                isHaloPulsing ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : .easeOut(duration: 0.2),
-                value: isHaloPulsing
-            )
+            .animation(.easeInOut(duration: isLowPowerMode ? 0.18 : 0.24), value: activeProvider)
         }
         .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.93))
         .disabled(viewModel.isLoadingAI)

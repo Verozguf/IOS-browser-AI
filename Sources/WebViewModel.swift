@@ -667,6 +667,7 @@ final class WebViewModel: ObservableObject {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
         format.opaque = true
+        format.preferredRange = .standard
 
         let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
         return renderer.image { ctx in
@@ -859,6 +860,7 @@ final class WebViewModel: ObservableObject {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
         format.opaque = true
+        format.preferredRange = .standard
 
         let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
         return renderer.image { _ in
