@@ -48,41 +48,27 @@ struct ContentView: View {
                 isVisible: viewModel.isPageLoading || (viewModel.estimatedProgress > 0 && viewModel.estimatedProgress < 1.0)
             )
 
-            ZStack(alignment: .bottom) {
+            ZStack(alignment: .topLeading) {
                 BypassWebView(
                     viewModel: viewModel,
                     initialURL: URL(string: QuickSite.naurok.urlString)!
                 )
 
-                VStack(spacing: 10) {
-                    if viewModel.isLoadingAI {
-                        AILoadingPill(
-                            modelName: selectedModel.shortName,
-                            onCancel: {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                viewModel.cancelAIRequest()
-                            }
-                        )
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    } else if let answer = viewModel.aiAnswer {
-                        AIAnswerCard(
-                            text: answer,
-                            isError: viewModel.aiIsError,
-                            modelName: selectedModel.shortName,
-                            onRetry: { triggerAIAnalysis() },
-                            onClose: {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                                    viewModel.dismissAnswer()
-                                }
-                            }
-                        )
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                FloatingAIOverlay(
+                    isLoading: viewModel.isLoadingAI,
+                    answer: viewModel.aiAnswer,
+                    isError: viewModel.aiIsError,
+                    modelName: selectedModel.shortName,
+                    onCancel: {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        viewModel.cancelAIRequest()
+                    },
+                    onRetry: { triggerAIAnalysis() },
+                    onClose: {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        viewModel.dismissAnswer()
                     }
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
-                .animation(.spring(response: 0.32, dampingFraction: 0.84), value: viewModel.isLoadingAI)
-                .animation(.spring(response: 0.32, dampingFraction: 0.84), value: viewModel.aiAnswer)
+                )
             }
 
             BottomActionBar(
@@ -449,157 +435,6 @@ private struct BottomActionBar: View {
     }
 }
 
-// MARK: - AI Floating Overlays
-
-private struct AILoadingPill: View {
-    let modelName: String
-    let onCancel: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .scaleEffect(0.9)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Аналізую екран...")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.primary)
-                Text(modelName)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.secondary)
-            }
-
-            Spacer(minLength: 8)
-
-            Button(action: onCancel) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 20))
-                    .foregroundColor(.secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Скасувати запит")
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.regularMaterial)
-        .clipShape(Capsule())
-        .overlay(
-            Capsule()
-                .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
-        )
-        .shadow(color: Color.black.opacity(0.14), radius: 12, x: 0, y: 6)
-    }
-}
-
-private struct AIAnswerCard: View {
-    let text: String
-    let isError: Bool
-    let modelName: String
-    let onRetry: () -> Void
-    let onClose: () -> Void
-
-    @State private var didCopy = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: isError ? "exclamationmark.triangle.fill" : "sparkles")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(isError ? .orange : .purple)
-
-                Text(isError ? "Помилка" : "Відповідь ШІ")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.primary)
-
-                Text(modelName)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Color(uiColor: .secondarySystemFill))
-                    .clipShape(Capsule())
-
-                Spacer()
-
-                if !isError {
-                    cardIconButton(
-                        systemName: didCopy ? "checkmark" : "doc.on.doc",
-                        tint: didCopy ? .green : .secondary,
-                        label: "Копіювати відповідь"
-                    ) {
-                        UIPasteboard.general.string = text
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            didCopy = true
-                        }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                didCopy = false
-                            }
-                        }
-                    }
-                }
-
-                cardIconButton(
-                    systemName: "arrow.clockwise",
-                    tint: .secondary,
-                    label: "Повторити запит"
-                ) {
-                    onRetry()
-                }
-
-                cardIconButton(
-                    systemName: "xmark",
-                    tint: .secondary,
-                    label: "Закрити"
-                ) {
-                    onClose()
-                }
-            }
-
-            Divider()
-
-            ScrollView {
-                Text(text)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-            }
-            .frame(maxHeight: 200)
-        }
-        .padding(14)
-        .background(.regularMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(
-                    isError ? Color.orange.opacity(0.35) : Color.purple.opacity(0.25),
-                    lineWidth: 1
-                )
-        )
-        .shadow(color: Color.black.opacity(0.18), radius: 16, x: 0, y: 8)
-    }
-
-    private func cardIconButton(
-        systemName: String,
-        tint: Color,
-        label: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(tint)
-                .frame(width: 28, height: 28)
-                .background(Color(uiColor: .secondarySystemFill))
-                .clipShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-    }
-}
-
 // MARK: - Settings Sheet
 
 private struct SettingsSheetView: View {
@@ -745,7 +580,7 @@ private struct SettingsSheetView: View {
                         Text("Версія додатка")
                             .foregroundColor(.secondary)
                         Spacer()
-                        Text("BypassBrowser 1.2")
+                        Text("BypassBrowser \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3")")
                             .foregroundColor(.secondary)
                     }
                     .font(.system(size: 13))
