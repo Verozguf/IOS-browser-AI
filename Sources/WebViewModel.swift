@@ -43,22 +43,39 @@ final class WebViewModel: ObservableObject {
     let progressModel = WebProgressModel()
 
     // MARK: - Browser State
-    @Published var currentURL: URL? = URL(string: QuickSite.naurok.urlString)
-    @Published var pageTitle: String = QuickSite.naurok.title
+    @Published var currentURL: URL? = URL(string: BookmarkSite.naurok.urlString)
+    @Published var pageTitle: String = BookmarkSite.naurok.title
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var isPageLoading = false
 
-    // MARK: - AI Assistant State
-    @Published var aiAnswer: String?
-    @Published var aiIsError = false
-    @Published var isLoadingAI = false
+    // MARK: - Clipboard Suggestion
+    @Published var clipboardSuggestion: ClipboardSuggestion?
+    private var lastCheckedPasteboardChangeCount: Int = -1
 
+    // MARK: - AI Assistant & Session History State
+    @Published var isLoadingAI = false
+    @Published var loadingStatusText: String = "Аналіз..."
+    @Published var loadingProvider: AIProvider = .gemini
+    @Published var loadingModelBadge: String = "Gemini 3.5"
+
+    @Published var isOverlayVisible = false
+    @Published var answerHistory: [AIAnswerEntry] = []
+    @Published var currentHistoryIndex: Int = 0
+
+    private let maxHistoryCount = 25
     private var currentTask: URLSessionDataTask?
     private var activeRequestID = UUID()
+    private var lastSnapshotBase64: String?
 
-    var activeSite: QuickSite? {
-        QuickSite.matching(url: currentURL)
+    var currentEntry: AIAnswerEntry? {
+        guard isOverlayVisible,
+              !answerHistory.isEmpty,
+              currentHistoryIndex >= 0,
+              currentHistoryIndex < answerHistory.count else {
+            return nil
+        }
+        return answerHistory[currentHistoryIndex]
     }
 
     var displayAddress: String {
@@ -71,6 +88,10 @@ final class WebViewModel: ObservableObject {
 
     var isSecureConnection: Bool {
         currentURL?.scheme?.lowercased() == "https"
+    }
+
+    func activeBookmark(in bookmarks: [BookmarkSite]) -> BookmarkSite? {
+        bookmarks.first { $0.matches(url: currentURL) }
     }
 
     // MARK: - Navigation
@@ -96,10 +117,11 @@ final class WebViewModel: ObservableObject {
         }
 
         guard let url = targetURL else { return }
+        clipboardSuggestion = nil
         webView?.load(URLRequest(url: url))
     }
 
-    func load(site: QuickSite) {
+    func load(site: BookmarkSite) {
         load(urlString: site.urlString)
     }
 
@@ -122,6 +144,11 @@ final class WebViewModel: ObservableObject {
         }
     }
 
+    func applyPageZoom(_ percent: Int) {
+        let clamped = min(max(percent, 70), 150)
+        webView?.pageZoom = CGFloat(clamped) / 100.0
+    }
+
     func clearWebsiteData(completion: @escaping () -> Void) {
         let dataTypes = WKWebsiteDataStore.allWebsiteDataTypes()
         WKWebsiteDataStore.default().removeData(ofTypes: dataTypes, modifiedSince: .distantPast) {
@@ -131,7 +158,104 @@ final class WebViewModel: ObservableObject {
         }
     }
 
-    // MARK: - AI Analysis
+    // MARK: - Smart Clipboard Detection (Silent — No Unwanted iOS Paste Prompt)
+    func checkClipboardIfNeeded() {
+        let pasteboard = UIPasteboard.general
+        let changeCount = pasteboard.changeCount
+        guard changeCount != lastCheckedPasteboardChangeCount else { return }
+        lastCheckedPasteboardChangeCount = changeCount
+
+        guard pasteboard.hasStrings else {
+            clipboardSuggestion = nil
+            return
+        }
+
+        pasteboard.detectPatterns(for: [.probableWebURL, .number]) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                switch result {
+                case .success(let patterns):
+                    if patterns.contains(.probableWebURL) {
+                        self.clipboardSuggestion = .webURL
+                    } else if patterns.contains(.number),
+                              (BookmarkSite.naurok.matches(url: self.currentURL) || BookmarkSite.vseosvita.matches(url: self.currentURL)) {
+                        self.clipboardSuggestion = .joinCode
+                    } else {
+                        self.clipboardSuggestion = nil
+                    }
+                case .failure:
+                    self.clipboardSuggestion = nil
+                }
+            }
+        }
+    }
+
+    func dismissClipboardSuggestion() {
+        clipboardSuggestion = nil
+    }
+
+    func applyClipboardSuggestion() {
+        guard let suggestion = clipboardSuggestion else { return }
+        clipboardSuggestion = nil
+
+        guard let raw = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return
+        }
+
+        switch suggestion {
+        case .webURL:
+            load(urlString: raw)
+        case .joinCode:
+            let cleanedCode = raw.components(separatedBy: .whitespacesAndNewlines).joined()
+            guard !cleanedCode.isEmpty else { return }
+
+            if BookmarkSite.naurok.matches(url: currentURL),
+               let encoded = cleanedCode.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+               let joinURL = URL(string: "https://naurok.com.ua/test/join?gamecode=\(encoded)") {
+                webView?.load(URLRequest(url: joinURL))
+            } else {
+                injectCodeIntoPageInput(cleanedCode)
+            }
+        }
+    }
+
+    private func injectCodeIntoPageInput(_ code: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: [code]),
+              let jsonArray = String(data: data, encoding: .utf8) else {
+            return
+        }
+
+        let js = """
+        (function() {
+            const code = \(jsonArray)[0];
+            const inputs = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"])'));
+            const target = inputs.find(el => {
+                const hint = ((el.placeholder || '') + ' ' + (el.name || '') + ' ' + (el.id || '')).toLowerCase();
+                return hint.includes('код') || hint.includes('code') || hint.includes('pin');
+            }) || inputs[0];
+            if (target) {
+                target.focus();
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+                if (setter) { setter.call(target, code); } else { target.value = code; }
+                target.dispatchEvent(new Event('input', { bubbles: true }));
+                target.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        })();
+        """
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    // MARK: - History Navigation
+    func navigateHistory(delta: Int) {
+        guard !answerHistory.isEmpty else { return }
+        let target = currentHistoryIndex + delta
+        guard target >= 0 && target < answerHistory.count else { return }
+        currentHistoryIndex = target
+        Haptics.selection()
+    }
+
+    // MARK: - AI Analysis & Auto-Fallback
     func cancelAIRequest() {
         currentTask?.cancel()
         currentTask = nil
@@ -140,38 +264,23 @@ final class WebViewModel: ObservableObject {
     }
 
     func dismissAnswer() {
-        aiAnswer = nil
-        aiIsError = false
+        isOverlayVisible = false
     }
 
-    func analyzeScreen(config: AIRequestConfig) {
-        if config.provider.requiresAPIKey && config.apiKey.isEmpty {
-            aiIsError = true
-            aiAnswer = AIServiceError.missingAPIKey(config.provider).localizedDescription
-            Haptics.error()
-            return
-        }
-        if config.provider == .custom && config.customEndpoint.isEmpty {
-            aiIsError = true
-            aiAnswer = AIServiceError.missingCustomEndpoint.localizedDescription
-            Haptics.error()
-            return
-        }
-        if config.modelID.isEmpty {
-            aiIsError = true
-            aiAnswer = AIServiceError.missingModelID.localizedDescription
-            Haptics.error()
-            return
-        }
-
+    func analyzeScreen(configs: [AIRequestConfig]) {
+        guard let primary = configs.first else { return }
+        guard validatePrimaryConfig(primary) else { return }
         guard let webView = webView else { return }
 
         currentTask?.cancel()
+        clipboardSuggestion = nil
         let requestID = UUID()
         activeRequestID = requestID
         isLoadingAI = true
-        aiAnswer = nil
-        aiIsError = false
+        isOverlayVisible = false
+        loadingProvider = primary.provider
+        loadingModelBadge = primary.badgeText
+        loadingStatusText = "Аналіз..."
 
         let snapshotConfig = WKSnapshotConfiguration()
         snapshotConfig.afterScreenUpdates = false
@@ -181,32 +290,201 @@ final class WebViewModel: ObservableObject {
             guard let image = image else {
                 DispatchQueue.main.async {
                     guard self.activeRequestID == requestID else { return }
-                    self.isLoadingAI = false
-                    self.aiIsError = true
-                    self.aiAnswer = "Не вдалося зробити знімок екрана."
-                    Haptics.error()
+                    self.presentError("Не вдалося зробити знімок екрана.", config: primary)
                 }
                 return
             }
 
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self = self else { return }
-                let optimizedImage = Self.downscaleImage(image, maxDimension: config.quality.maxDimension)
-                guard let imageData = optimizedImage.jpegData(compressionQuality: config.quality.jpegCompression) else {
+                let optimizedImage = Self.downscaleImage(image, maxDimension: primary.quality.maxDimension)
+                guard let imageData = optimizedImage.jpegData(compressionQuality: primary.quality.jpegCompression) else {
                     DispatchQueue.main.async {
                         guard self.activeRequestID == requestID else { return }
-                        self.isLoadingAI = false
-                        self.aiIsError = true
-                        self.aiAnswer = "Не вдалося підготувати зображення."
-                        Haptics.error()
+                        self.presentError("Не вдалося підготувати зображення.", config: primary)
                     }
                     return
                 }
 
                 let base64Image = imageData.base64EncodedString()
-                self.dispatchAIRequest(base64Image: base64Image, config: config, requestID: requestID)
+                DispatchQueue.main.async {
+                    guard self.activeRequestID == requestID else { return }
+                    self.lastSnapshotBase64 = base64Image
+                    self.executeQueue(
+                        base64Image: base64Image,
+                        configs: configs,
+                        index: 0,
+                        requestID: requestID,
+                        firstErrorMessage: nil
+                    )
+                }
             }
         }
+    }
+
+    func explainMore(configs: [AIRequestConfig]) {
+        let detailedConfigs = configs.map { $0.withDetailedOverride(true) }
+        guard let primary = detailedConfigs.first else { return }
+
+        if let cachedSnapshot = lastSnapshotBase64 {
+            guard validatePrimaryConfig(primary) else { return }
+            currentTask?.cancel()
+            let requestID = UUID()
+            activeRequestID = requestID
+            isLoadingAI = true
+            isOverlayVisible = false
+            loadingProvider = primary.provider
+            loadingModelBadge = primary.badgeText
+            loadingStatusText = "Детальніше..."
+
+            executeQueue(
+                base64Image: cachedSnapshot,
+                configs: detailedConfigs,
+                index: 0,
+                requestID: requestID,
+                firstErrorMessage: nil
+            )
+        } else {
+            analyzeScreen(configs: detailedConfigs)
+        }
+    }
+
+    private func validatePrimaryConfig(_ config: AIRequestConfig) -> Bool {
+        if config.provider.requiresAPIKey && config.apiKey.isEmpty {
+            presentError(AIServiceError.missingAPIKey(config.provider).localizedDescription, config: config)
+            return false
+        }
+        if config.provider == .custom && config.customEndpoint.isEmpty {
+            presentError(AIServiceError.missingCustomEndpoint.localizedDescription, config: config)
+            return false
+        }
+        if config.modelID.isEmpty {
+            presentError(AIServiceError.missingModelID.localizedDescription, config: config)
+            return false
+        }
+        return true
+    }
+
+    private func executeQueue(
+        base64Image: String,
+        configs: [AIRequestConfig],
+        index: Int,
+        requestID: UUID,
+        firstErrorMessage: String?
+    ) {
+        guard index < configs.count else {
+            if let primary = configs.first {
+                presentError(firstErrorMessage ?? AIServiceError.emptyAnswer.localizedDescription, config: primary)
+            }
+            return
+        }
+
+        let config = configs[index]
+        let isFallbackAttempt = index > 0
+
+        loadingProvider = config.provider
+        loadingModelBadge = config.badgeText
+        if isFallbackAttempt {
+            loadingStatusText = "Резерв: \(config.provider.shortButtonTitle)..."
+        }
+
+        let request: URLRequest
+        do {
+            request = try AIService.buildRequest(base64Image: base64Image, config: config)
+        } catch {
+            if index + 1 < configs.count {
+                executeQueue(
+                    base64Image: base64Image,
+                    configs: configs,
+                    index: index + 1,
+                    requestID: requestID,
+                    firstErrorMessage: firstErrorMessage ?? error.localizedDescription
+                )
+            } else {
+                presentError(firstErrorMessage ?? error.localizedDescription, config: config)
+            }
+            return
+        }
+
+        let task = AIService.session.dataTask(with: request) { [weak self] data, response, error in
+            DispatchQueue.main.async {
+                guard let self = self, self.activeRequestID == requestID else { return }
+                self.currentTask = nil
+
+                if let nsError = error as NSError?, nsError.code == NSURLErrorCancelled {
+                    self.isLoadingAI = false
+                    return
+                }
+
+                let attemptError: String?
+                if let error = error {
+                    attemptError = AIServiceError.network(error).localizedDescription
+                } else if let data = data {
+                    do {
+                        let answerText = try AIService.parseResponse(
+                            data: data,
+                            httpResponse: response as? HTTPURLResponse,
+                            provider: config.provider
+                        )
+                        self.isLoadingAI = false
+                        let badge = isFallbackAttempt ? "\(config.badgeText) (резерв)" : config.badgeText
+                        self.appendEntry(
+                            AIAnswerEntry(
+                                text: answerText,
+                                isError: false,
+                                modelBadge: badge,
+                                provider: config.provider,
+                                isDetailed: config.detailedOverride,
+                                usedFallback: isFallbackAttempt
+                            )
+                        )
+                        Haptics.success()
+                        return
+                    } catch {
+                        attemptError = error.localizedDescription
+                    }
+                } else {
+                    attemptError = AIServiceError.invalidResponse.localizedDescription
+                }
+
+                if index + 1 < configs.count {
+                    self.executeQueue(
+                        base64Image: base64Image,
+                        configs: configs,
+                        index: index + 1,
+                        requestID: requestID,
+                        firstErrorMessage: firstErrorMessage ?? attemptError
+                    )
+                } else {
+                    self.presentError(firstErrorMessage ?? attemptError ?? AIServiceError.emptyAnswer.localizedDescription, config: configs[0])
+                }
+            }
+        }
+
+        currentTask = task
+        task.resume()
+    }
+
+    private func presentError(_ message: String, config: AIRequestConfig) {
+        isLoadingAI = false
+        appendEntry(
+            AIAnswerEntry(
+                text: message,
+                isError: true,
+                modelBadge: config.badgeText,
+                provider: config.provider
+            )
+        )
+        Haptics.error()
+    }
+
+    private func appendEntry(_ entry: AIAnswerEntry) {
+        answerHistory.append(entry)
+        if answerHistory.count > maxHistoryCount {
+            answerHistory.removeFirst(answerHistory.count - maxHistoryCount)
+        }
+        currentHistoryIndex = answerHistory.count - 1
+        isOverlayVisible = true
     }
 
     private static func downscaleImage(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
@@ -231,73 +509,6 @@ final class WebViewModel: ObservableObject {
         let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
         return renderer.image { _ in
             image.draw(in: CGRect(origin: .zero, size: targetSize))
-        }
-    }
-
-    private func dispatchAIRequest(
-        base64Image: String,
-        config: AIRequestConfig,
-        requestID: UUID
-    ) {
-        let request: URLRequest
-        do {
-            request = try AIService.buildRequest(base64Image: base64Image, config: config)
-        } catch {
-            DispatchQueue.main.async {
-                guard self.activeRequestID == requestID else { return }
-                self.isLoadingAI = false
-                self.aiIsError = true
-                self.aiAnswer = error.localizedDescription
-                Haptics.error()
-            }
-            return
-        }
-
-        let task = AIService.session.dataTask(with: request) { [weak self] data, response, error in
-            DispatchQueue.main.async {
-                guard let self = self, self.activeRequestID == requestID else { return }
-                self.currentTask = nil
-                self.isLoadingAI = false
-
-                if let nsError = error as NSError?, nsError.code == NSURLErrorCancelled {
-                    return
-                }
-
-                if let error = error {
-                    self.aiIsError = true
-                    self.aiAnswer = AIServiceError.network(error).localizedDescription
-                    Haptics.error()
-                    return
-                }
-
-                guard let data = data else {
-                    self.aiIsError = true
-                    self.aiAnswer = AIServiceError.invalidResponse.localizedDescription
-                    Haptics.error()
-                    return
-                }
-
-                do {
-                    let answerText = try AIService.parseResponse(
-                        data: data,
-                        httpResponse: response as? HTTPURLResponse,
-                        provider: config.provider
-                    )
-                    self.aiIsError = false
-                    self.aiAnswer = answerText
-                    Haptics.success()
-                } catch {
-                    self.aiIsError = true
-                    self.aiAnswer = error.localizedDescription
-                    Haptics.error()
-                }
-            }
-        }
-
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, self.activeRequestID == requestID else { return }
-            self.currentTask = task
-            task.resume()
         }
     }
 }

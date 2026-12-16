@@ -5,16 +5,24 @@ struct ContentView: View {
     @StateObject private var viewModel = WebViewModel()
     @StateObject private var aiSettings = AISettingsStore()
 
+    @Environment(\.scenePhase) private var scenePhase
+
     @State private var showSettings = false
     @State private var isTopBarCollapsed = false
     @State private var isEditingURL = false
     @State private var urlInput = ""
+
+    private var initialSiteURL: URL {
+        let first = aiSettings.bookmarks.first?.urlString ?? BookmarkSite.naurok.urlString
+        return URL(string: first) ?? URL(string: "https://naurok.com.ua/test/join")!
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             if !isTopBarCollapsed {
                 TopBrowserBar(
                     viewModel: viewModel,
+                    bookmarks: aiSettings.bookmarks,
                     isEditingURL: $isEditingURL,
                     urlInput: $urlInput,
                     onCollapse: {
@@ -35,27 +43,55 @@ struct ContentView: View {
             ZStack(alignment: .topLeading) {
                 BypassWebView(
                     viewModel: viewModel,
-                    initialURL: URL(string: QuickSite.naurok.urlString)!
+                    initialURL: initialSiteURL,
+                    pageZoomPercent: aiSettings.pageZoomPercent
                 )
 
                 FloatingAIOverlay(
                     isLoading: viewModel.isLoadingAI,
-                    answer: viewModel.aiAnswer,
-                    isError: viewModel.aiIsError,
-                    modelName: aiSettings.activeRequestConfig.badgeText,
-                    providerIcon: aiSettings.selectedProvider.iconName,
-                    accentColor: aiSettings.selectedProvider.accentColor,
+                    loadingStatusText: viewModel.loadingStatusText,
+                    loadingProvider: viewModel.loadingProvider,
+                    loadingModelBadge: viewModel.loadingModelBadge,
+                    entry: viewModel.currentEntry,
+                    historyIndex: viewModel.currentHistoryIndex,
+                    historyCount: viewModel.answerHistory.count,
+                    cardOpacity: aiSettings.cardOpacity,
                     onCancel: {
                         Haptics.light()
                         viewModel.cancelAIRequest()
                     },
                     onRetry: { triggerAIAnalysis() },
+                    onExplainMore: { triggerExplainMore() },
+                    onHistoryPrev: { viewModel.navigateHistory(delta: -1) },
+                    onHistoryNext: { viewModel.navigateHistory(delta: 1) },
                     onClose: {
                         Haptics.light()
                         viewModel.dismissAnswer()
                     }
                 )
+
+                if let suggestion = viewModel.clipboardSuggestion {
+                    ClipboardSuggestionBanner(
+                        suggestion: suggestion,
+                        accentColor: aiSettings.selectedProvider.accentColor,
+                        onApply: {
+                            Haptics.medium()
+                            viewModel.applyClipboardSuggestion()
+                        },
+                        onDismiss: {
+                            Haptics.light()
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                                viewModel.dismissClipboardSuggestion()
+                            }
+                        }
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
+            .animation(.spring(response: 0.30, dampingFraction: 0.84), value: viewModel.clipboardSuggestion)
 
             BottomActionBar(
                 viewModel: viewModel,
@@ -67,6 +103,12 @@ struct ContentView: View {
                     }
                 },
                 onAnalyze: { triggerAIAnalysis() },
+                onShowLastAnswer: {
+                    if !viewModel.answerHistory.isEmpty {
+                        Haptics.light()
+                        viewModel.isOverlayVisible = true
+                    }
+                },
                 onOpenSettings: {
                     Haptics.light()
                     showSettings = true
@@ -83,12 +125,83 @@ struct ContentView: View {
                 }
             )
         }
+        .onAppear {
+            aiSettings.applyIdleTimerSetting()
+            viewModel.checkClipboardIfNeeded()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                aiSettings.applyIdleTimerSetting()
+                viewModel.checkClipboardIfNeeded()
+            }
+        }
     }
 
     private func triggerAIAnalysis() {
         Haptics.medium()
         isEditingURL = false
-        viewModel.analyzeScreen(config: aiSettings.activeRequestConfig)
+        viewModel.analyzeScreen(configs: aiSettings.requestQueue(detailed: false))
+    }
+
+    private func triggerExplainMore() {
+        Haptics.medium()
+        viewModel.explainMore(configs: aiSettings.requestQueue(detailed: true))
+    }
+}
+
+// MARK: - Smart Clipboard Suggestion Banner
+
+private struct ClipboardSuggestionBanner: View {
+    let suggestion: ClipboardSuggestion
+    let accentColor: Color
+    let onApply: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: suggestion.iconName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(accentColor)
+                .frame(width: 26, height: 26)
+                .background(accentColor.opacity(0.15))
+                .clipShape(Circle())
+
+            Text(suggestion.title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.primary)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Button(action: onApply) {
+                Text(suggestion.actionTitle)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(accentColor)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.93))
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 18))
+                    .foregroundColor(.secondary)
+            }
+            .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.86))
+            .accessibilityLabel("Сховати підказку")
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 10)
+        .padding(.vertical, 7)
+        .background(.regularMaterial)
+        .clipShape(Capsule())
+        .overlay(
+            Capsule()
+                .stroke(accentColor.opacity(0.32), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.16), radius: 12, x: 0, y: 5)
     }
 }
 
@@ -96,12 +209,17 @@ struct ContentView: View {
 
 private struct TopBrowserBar: View {
     @ObservedObject var viewModel: WebViewModel
+    let bookmarks: [BookmarkSite]
     @Binding var isEditingURL: Bool
     @Binding var urlInput: String
     let onCollapse: () -> Void
 
     @FocusState private var isAddressFieldFocused: Bool
     @Namespace private var siteNamespace
+
+    private var activeBookmark: BookmarkSite? {
+        viewModel.activeBookmark(in: bookmarks)
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -223,42 +341,64 @@ private struct TopBrowserBar: View {
         )
     }
 
+    @ViewBuilder
     private var quickSitesRow: some View {
-        HStack(spacing: 4) {
-            ForEach(QuickSite.allCases) { site in
-                let isSelected = viewModel.activeSite == site
-                Button(action: {
-                    Haptics.selection()
-                    viewModel.load(site: site)
-                }) {
-                    HStack(spacing: 6) {
-                        Image(systemName: site.iconName)
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(site.title)
-                            .font(.system(size: 13, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .foregroundColor(isSelected ? .white : .primary)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 30)
-                    .background(
-                        ZStack {
-                            if isSelected {
-                                Capsule()
-                                    .fill(site.accentColor)
-                                    .shadow(color: site.accentColor.opacity(0.32), radius: 5, x: 0, y: 2)
-                                    .matchedGeometryEffect(id: "activeSitePill", in: siteNamespace)
-                            }
-                        }
-                    )
+        if bookmarks.count <= 2 {
+            HStack(spacing: 4) {
+                ForEach(bookmarks) { site in
+                    bookmarkPill(site: site, fillWidth: true)
                 }
-                .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.96))
             }
+            .padding(3)
+            .background(Color(uiColor: .secondarySystemFill))
+            .clipShape(Capsule())
+            .animation(.spring(response: 0.30, dampingFraction: 0.80), value: activeBookmark?.id)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(bookmarks) { site in
+                        bookmarkPill(site: site, fillWidth: false)
+                    }
+                }
+                .padding(.vertical, 1)
+            }
+            .animation(.spring(response: 0.30, dampingFraction: 0.80), value: activeBookmark?.id)
         }
-        .padding(3)
-        .background(Color(uiColor: .secondarySystemFill))
-        .clipShape(Capsule())
-        .animation(.spring(response: 0.30, dampingFraction: 0.80), value: viewModel.activeSite)
+    }
+
+    private func bookmarkPill(site: BookmarkSite, fillWidth: Bool) -> some View {
+        let isSelected = activeBookmark?.id == site.id
+
+        return Button(action: {
+            Haptics.selection()
+            viewModel.load(site: site)
+        }) {
+            HStack(spacing: 5) {
+                Image(systemName: site.iconName)
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text(site.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundColor(isSelected ? .white : .primary)
+            .padding(.horizontal, fillWidth ? 8 : 13)
+            .frame(maxWidth: fillWidth ? .infinity : nil)
+            .frame(height: 30)
+            .background(
+                ZStack {
+                    if isSelected {
+                        Capsule()
+                            .fill(site.accentColor)
+                            .shadow(color: site.accentColor.opacity(0.32), radius: 5, x: 0, y: 2)
+                            .matchedGeometryEffect(id: "activeSitePill", in: siteNamespace)
+                    } else if !fillWidth {
+                        Capsule()
+                            .fill(Color(uiColor: .secondarySystemFill))
+                    }
+                }
+            )
+        }
+        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.96))
     }
 
     private func startEditing() {
@@ -315,6 +455,7 @@ private struct BottomActionBar: View {
     let isTopBarCollapsed: Bool
     let onExpandTopBar: () -> Void
     let onAnalyze: () -> Void
+    let onShowLastAnswer: () -> Void
     let onOpenSettings: () -> Void
 
     @State private var isHaloPulsing = false
@@ -424,7 +565,6 @@ private struct BottomActionBar: View {
                     isHorizontalSwipe = true
                 }
 
-                // Commit swipeDirection during drag so the outgoing view already has the right removalEdge
                 let newDirection: Edge = value.translation.width < 0 ? .trailing : .leading
                 if swipeDirection != newDirection {
                     swipeDirection = newDirection
@@ -607,307 +747,17 @@ private struct BottomActionBar: View {
                     )
                 }
             }
+            if !viewModel.answerHistory.isEmpty && !viewModel.isOverlayVisible {
+                Divider()
+                Button(action: onShowLastAnswer) {
+                    Label("Показати історію відповідей (\(viewModel.answerHistory.count))", systemImage: "clock.arrow.circlepath")
+                }
+            }
             Divider()
             Button(action: onOpenSettings) {
                 Label("Налаштування ШІ...", systemImage: "gearshape")
             }
         }
         .accessibilityLabel("Запитати ШІ (\(activeProvider.displayName)). Свайпніть вліво або вправо для зміни провайдера.")
-    }
-}
-
-// MARK: - Settings Sheet
-
-private struct SettingsSheetView: View {
-    @ObservedObject var aiSettings: AISettingsStore
-    let onClearCache: (@escaping () -> Void) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var revealKey = false
-    @State private var showClearAlert = false
-    @State private var cacheCleared = false
-
-    private var provider: AIProvider {
-        aiSettings.selectedProvider
-    }
-
-    private var currentKey: String {
-        aiSettings.apiKey(for: provider)
-    }
-
-    private var currentModel: String {
-        aiSettings.rawModelID(for: provider)
-    }
-
-    var body: some View {
-        NavigationView {
-            Form {
-                Section(
-                    header: Text("Провайдер ШІ"),
-                    footer: Text("Підказка: свайпайте вліво або вправо по кнопці ШІ на нижній панелі (або утримуйте її), щоб миттєво перемикати провайдерів.")
-                ) {
-                    ScrollViewReader { proxy in
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(AIProvider.allCases) { item in
-                                    providerChip(for: item) {
-                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                            aiSettings.selectedProvider = item
-                                            proxy.scrollTo(item, anchor: .center)
-                                        }
-                                    }
-                                    .id(item)
-                                }
-                            }
-                            .padding(.vertical, 4)
-                        }
-                        .onAppear {
-                            proxy.scrollTo(provider, anchor: .center)
-                        }
-                    }
-                }
-
-                Section(
-                    header: Text("Підключення (\(provider.displayName))"),
-                    footer: Text(provider.keyFooterHint)
-                ) {
-                    HStack(spacing: 8) {
-                        let ready = aiSettings.isConfigured(provider: provider)
-                        Image(systemName: ready ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundColor(ready ? .green : .orange)
-                        Text(connectionStatusText(ready: ready))
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundColor(ready ? .primary : .orange)
-                    }
-                    .animation(.easeInOut(duration: 0.2), value: aiSettings.isConfigured(provider: provider))
-
-                    if provider == .custom {
-                        HStack(spacing: 8) {
-                            TextField("https://api.example.com/v1/chat/completions", text: $aiSettings.customEndpoint)
-                                .keyboardType(.URL)
-                                .textInputAutocapitalization(.never)
-                                .disableAutocorrection(true)
-
-                            if !aiSettings.customEndpoint.isEmpty {
-                                Button(action: {
-                                    Haptics.light()
-                                    aiSettings.customEndpoint = ""
-                                }) {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundColor(.secondary)
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
-                    }
-
-                    HStack(spacing: 8) {
-                        Group {
-                            if revealKey {
-                                TextField(provider.keyPlaceholder, text: aiSettings.apiKeyBinding(for: provider))
-                            } else {
-                                SecureField(provider.keyPlaceholder, text: aiSettings.apiKeyBinding(for: provider))
-                            }
-                        }
-                        .textInputAutocapitalization(.never)
-                        .disableAutocorrection(true)
-
-                        Button(action: {
-                            Haptics.light()
-                            revealKey.toggle()
-                        }) {
-                            Image(systemName: revealKey ? "eye.slash" : "eye")
-                                .foregroundColor(.secondary)
-                        }
-                        .buttonStyle(.borderless)
-                    }
-
-                    HStack(spacing: 12) {
-                        Button(action: pasteKey) {
-                            Label("Вставити ключ", systemImage: "doc.on.clipboard")
-                                .font(.system(size: 14, weight: .medium))
-                        }
-                        .buttonStyle(.borderless)
-
-                        if !currentKey.isEmpty {
-                            Spacer()
-                            Button(role: .destructive, action: {
-                                Haptics.light()
-                                aiSettings.setAPIKey("", for: provider)
-                            }) {
-                                Label("Очистити", systemImage: "trash")
-                                    .font(.system(size: 14, weight: .medium))
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
-
-                    if let url = provider.consoleURL, let title = provider.consoleTitle {
-                        Link(destination: url) {
-                            HStack {
-                                Label("Відкрити \(title)", systemImage: "key.fill")
-                                Spacer()
-                                Image(systemName: "arrow.up.right.square")
-                                    .foregroundColor(.secondary)
-                            }
-                        }
-                    }
-                }
-
-                Section(
-                    header: Text("Модель (\(provider.displayName))"),
-                    footer: Text("Можна обрати готову модель або вручну ввести будь-який актуальний Model ID із підтримкою зображень (Vision).")
-                ) {
-                    ForEach(provider.presets) { preset in
-                        Button(action: {
-                            Haptics.selection()
-                            aiSettings.setModelID(preset.id, for: provider)
-                        }) {
-                            HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(preset.displayName)
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundColor(.primary)
-                                    Text(preset.subtitle)
-                                        .font(.system(size: 12))
-                                        .foregroundColor(.secondary)
-                                }
-                                Spacer()
-                                if currentModel == preset.id {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundColor(provider.accentColor)
-                                        .transition(.scale.combined(with: .opacity))
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.98))
-                    }
-
-                    HStack(spacing: 8) {
-                        Text("Model ID")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(.secondary)
-                        TextField(provider.defaultModelID, text: aiSettings.modelIDBinding(for: provider))
-                            .font(.system(size: 14, design: .monospaced))
-                            .multilineTextAlignment(.trailing)
-                            .textInputAutocapitalization(.never)
-                            .disableAutocorrection(true)
-                    }
-                }
-
-                Section(
-                    header: Text("Оптимізація відповідей"),
-                    footer: Text("Менша якість прискорює відправку скріншота на мобільному інтернеті. «Чітко» краще підходить для дрібних формул.")
-                ) {
-                    Toggle("Максимально коротка відповідь", isOn: $aiSettings.conciseMode)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Якість знімка")
-                            .font(.system(size: 14, weight: .medium))
-                        Picker("Якість знімка", selection: $aiSettings.imageQuality) {
-                            ForEach(ImageQualityOption.allCases) { quality in
-                                Text(quality.title).tag(quality)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                    }
-                    .padding(.vertical, 2)
-                }
-
-                Section(header: Text("Браузер")) {
-                    Button(role: .destructive, action: { showClearAlert = true }) {
-                        HStack {
-                            Label("Очистити кеш і cookies", systemImage: "trash")
-                            Spacer()
-                            if cacheCleared {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundColor(.green)
-                                    .transition(.scale.combined(with: .opacity))
-                            }
-                        }
-                    }
-                }
-
-                Section {
-                    HStack {
-                        Text("Версія додатка")
-                            .foregroundColor(.secondary)
-                        Spacer()
-                        Text("BypassBrowser \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4")")
-                            .foregroundColor(.secondary)
-                    }
-                    .font(.system(size: 13))
-                }
-            }
-            .navigationTitle("Налаштування")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Готово") {
-                        dismiss()
-                    }
-                }
-            }
-            .alert("Очистити дані сайтів?", isPresented: $showClearAlert) {
-                Button("Скасувати", role: .cancel) {}
-                Button("Очистити", role: .destructive) {
-                    onClearCache {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                            cacheCleared = true
-                        }
-                        Haptics.success()
-                    }
-                }
-            } message: {
-                Text("Буде видалено кеш, cookies та збережені сесії входу на сайтах.")
-            }
-        }
-        .navigationViewStyle(.stack)
-    }
-
-    private func providerChip(for item: AIProvider, onSelect: @escaping () -> Void) -> some View {
-        let isSelected = item == provider
-        let isReady = aiSettings.isConfigured(provider: item)
-
-        return Button(action: {
-            Haptics.selection()
-            revealKey = false
-            onSelect()
-        }) {
-            HStack(spacing: 6) {
-                Image(systemName: item.iconName)
-                    .font(.system(size: 12, weight: .semibold))
-                Text(item.displayName)
-                    .font(.system(size: 13, weight: .semibold))
-                if isReady {
-                    Circle()
-                        .fill(isSelected ? Color.white : Color.green)
-                        .frame(width: 6, height: 6)
-                }
-            }
-            .foregroundColor(isSelected ? .white : .primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(isSelected ? item.accentColor : Color(uiColor: .secondarySystemFill))
-            .clipShape(Capsule())
-            .shadow(color: isSelected ? item.accentColor.opacity(0.32) : .clear, radius: 5, x: 0, y: 2)
-        }
-        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.94))
-    }
-
-    private func connectionStatusText(ready: Bool) -> String {
-        if provider == .custom {
-            return ready ? "Custom API налаштовано" : "Вкажіть URL і Model ID"
-        }
-        return ready ? "Ключ збережено" : "Ключ не вказано"
-    }
-
-    private func pasteKey() {
-        if let pasted = UIPasteboard.general.string {
-            aiSettings.setAPIKey(pasted.trimmingCharacters(in: .whitespacesAndNewlines), for: provider)
-            Haptics.light()
-        }
     }
 }

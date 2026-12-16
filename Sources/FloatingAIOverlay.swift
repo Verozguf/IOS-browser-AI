@@ -3,13 +3,18 @@ import UIKit
 
 struct FloatingAIOverlay: View {
     let isLoading: Bool
-    let answer: String?
-    let isError: Bool
-    let modelName: String
-    let providerIcon: String
-    let accentColor: Color
+    let loadingStatusText: String
+    let loadingProvider: AIProvider
+    let loadingModelBadge: String
+    let entry: AIAnswerEntry?
+    let historyIndex: Int
+    let historyCount: Int
+    let cardOpacity: Double
     let onCancel: () -> Void
     let onRetry: () -> Void
+    let onExplainMore: () -> Void
+    let onHistoryPrev: () -> Void
+    let onHistoryNext: () -> Void
     let onClose: () -> Void
 
     @State private var origin: CGPoint?
@@ -20,19 +25,18 @@ struct FloatingAIOverlay: View {
     @State private var isPulsing = false
 
     @State private var measuredTextHeight: CGFloat = 22
-    @State private var renderedCardSize: CGSize = CGSize(width: 240, height: 80)
+    @State private var renderedCardSize: CGSize = CGSize(width: 240, height: 86)
     @State private var dragStartOrigin: CGPoint?
     @State private var resizeStartSize: CGSize?
 
     private let coordinateSpaceName = "aiOverlaySpace"
     private let edgePadding: CGFloat = 8
-    private let minCardWidth: CGFloat = 185
+    private let minCardWidth: CGFloat = 195
     private let minBodyHeight: CGFloat = 26
-    private let maxAutoBodyHeight: CGFloat = 136
-    private let chromeVerticalOverhead: CGFloat = 54
+    private let maxAutoBodyHeight: CGFloat = 148
 
     private var isVisible: Bool {
-        isLoading || answer != nil
+        isLoading || entry != nil
     }
 
     private var isDragging: Bool {
@@ -43,8 +47,21 @@ struct FloatingAIOverlay: View {
         resizeStartSize != nil
     }
 
-    private var effectiveTint: Color {
-        isError ? .orange : accentColor
+    private var showFooterRow: Bool {
+        guard let entry = entry else { return false }
+        return historyCount > 1 || (!entry.isError && !entry.isDetailed)
+    }
+
+    private var chromeVerticalOverhead: CGFloat {
+        showFooterRow ? 84 : 54
+    }
+
+    private var activeTint: Color {
+        if isLoading {
+            return loadingProvider.accentColor
+        }
+        guard let entry = entry else { return .purple }
+        return entry.isError ? .orange : entry.provider.accentColor
     }
 
     var body: some View {
@@ -54,18 +71,20 @@ struct FloatingAIOverlay: View {
                     loadingPill(in: geo.size)
                         .background(sizeReader)
                         .scaleEffect(isDragging ? 1.03 : 1.0)
+                        .opacity(min(max(cardOpacity + 0.05, 0.55), 1.0))
                         .offset(clampedOffset(in: geo.size))
                         .transition(.scale(scale: 0.88).combined(with: .opacity))
-                } else if let text = answer {
+                } else if let currentEntry = entry {
                     Group {
                         if isMinimized {
-                            minimizedPill(text: text, in: geo.size)
+                            minimizedPill(entry: currentEntry, in: geo.size)
                         } else {
-                            expandedCard(text: text, in: geo.size)
+                            expandedCard(entry: currentEntry, in: geo.size)
                         }
                     }
                     .background(sizeReader)
                     .scaleEffect(isDragging ? 1.015 : 1.0)
+                    .opacity(isDragging || isResizing ? max(cardOpacity, 0.92) : cardOpacity)
                     .offset(clampedOffset(in: geo.size))
                     .transition(.scale(scale: 0.92).combined(with: .opacity))
                 }
@@ -73,7 +92,7 @@ struct FloatingAIOverlay: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .coordinateSpace(name: coordinateSpaceName)
             .animation(.spring(response: 0.30, dampingFraction: 0.82), value: isLoading)
-            .animation(.spring(response: 0.30, dampingFraction: 0.82), value: answer)
+            .animation(.spring(response: 0.30, dampingFraction: 0.82), value: entry?.id)
             .animation(.spring(response: 0.28, dampingFraction: 0.84), value: isMinimized)
             .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
         }
@@ -83,14 +102,14 @@ struct FloatingAIOverlay: View {
                 renderedCardSize = newSize
             }
         }
-        .onChange(of: answer) { newValue in
-            if newValue != nil {
+        .onChange(of: entry?.id) { newID in
+            if newID != nil {
                 isMinimized = false
                 didCopy = false
             }
         }
         .onChange(of: isLoading) { loading in
-            if !loading && answer != nil {
+            if !loading && entry != nil {
                 isMinimized = false
                 didCopy = false
             }
@@ -100,7 +119,7 @@ struct FloatingAIOverlay: View {
     // MARK: - Sizing & Position Helpers
 
     private func defaultCardWidth(in container: CGSize) -> CGFloat {
-        min(max(container.width - 64, minCardWidth), 272)
+        min(max(container.width - 56, minCardWidth), 278)
     }
 
     private func effectiveWidth(in container: CGSize) -> CGFloat {
@@ -118,7 +137,7 @@ struct FloatingAIOverlay: View {
     }
 
     private func activeCardSize(in container: CGSize) -> CGSize {
-        if !isLoading && answer != nil && !isMinimized {
+        if !isLoading && entry != nil && !isMinimized {
             return CGSize(
                 width: effectiveWidth(in: container),
                 height: effectiveBodyHeight(in: container) + chromeVerticalOverhead
@@ -223,7 +242,7 @@ struct FloatingAIOverlay: View {
         LinearGradient(
             colors: [
                 Color.white.opacity(isResizing ? 0.55 : 0.32),
-                effectiveTint.opacity(isResizing ? 0.72 : 0.36)
+                activeTint.opacity(isResizing ? 0.72 : 0.36)
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
@@ -236,13 +255,13 @@ struct FloatingAIOverlay: View {
         HStack(spacing: 8) {
             ZStack {
                 Circle()
-                    .fill(accentColor.opacity(isPulsing ? 0.24 : 0.08))
+                    .fill(loadingProvider.accentColor.opacity(isPulsing ? 0.24 : 0.08))
                     .frame(width: 24, height: 24)
                     .scaleEffect(isPulsing ? 1.18 : 0.92)
 
-                Image(systemName: providerIcon)
+                Image(systemName: loadingProvider.iconName)
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(accentColor)
+                    .foregroundColor(loadingProvider.accentColor)
                     .scaleEffect(isPulsing ? 1.08 : 0.92)
             }
             .animation(
@@ -252,11 +271,12 @@ struct FloatingAIOverlay: View {
             .onAppear { isPulsing = true }
             .onDisappear { isPulsing = false }
 
-            Text("Аналіз...")
+            Text(loadingStatusText)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(.primary)
+                .lineLimit(1)
 
-            Text(modelName)
+            Text(loadingModelBadge)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(.secondary)
                 .lineLimit(1)
@@ -278,24 +298,26 @@ struct FloatingAIOverlay: View {
             Capsule()
                 .stroke(glassBorderGradient, lineWidth: 1)
         )
-        .shadow(color: accentColor.opacity(0.18), radius: 12, x: 0, y: 5)
+        .shadow(color: loadingProvider.accentColor.opacity(0.18), radius: 12, x: 0, y: 5)
         .highPriorityGesture(dragGesture(in: container))
     }
 
     // MARK: - Minimized Pill
 
-    private func minimizedPill(text: String, in container: CGSize) -> some View {
-        HStack(spacing: 7) {
+    private func minimizedPill(entry: AIAnswerEntry, in container: CGSize) -> some View {
+        let tint = entry.isError ? Color.orange : entry.provider.accentColor
+
+        return HStack(spacing: 7) {
             Button(action: {
                 Haptics.light()
                 isMinimized = false
             }) {
                 HStack(spacing: 6) {
-                    Image(systemName: isError ? "exclamationmark.triangle.fill" : providerIcon)
+                    Image(systemName: entry.isError ? "exclamationmark.triangle.fill" : entry.provider.iconName)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(effectiveTint)
+                        .foregroundColor(tint)
 
-                    Text(text.replacingOccurrences(of: "\n", with: " "))
+                    Text(entry.text.replacingOccurrences(of: "\n", with: " "))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(.primary)
                         .lineLimit(1)
@@ -318,7 +340,7 @@ struct FloatingAIOverlay: View {
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 7)
-        .frame(maxWidth: min(container.width - 32, 232))
+        .frame(maxWidth: min(container.width - 32, 236))
         .background(.ultraThinMaterial)
         .clipShape(Capsule())
         .overlay(
@@ -331,32 +353,33 @@ struct FloatingAIOverlay: View {
 
     // MARK: - Expanded Resizable Card
 
-    private func expandedCard(text: String, in container: CGSize) -> some View {
+    private func expandedCard(entry: AIAnswerEntry, in container: CGSize) -> some View {
         let width = effectiveWidth(in: container)
         let bodyHeight = effectiveBodyHeight(in: container)
+        let tint = entry.isError ? Color.orange : entry.provider.accentColor
 
         return ZStack(alignment: .bottomTrailing) {
             VStack(alignment: .leading, spacing: 0) {
                 // Draggable Header
                 VStack(spacing: 4) {
                     Capsule()
-                        .fill(isDragging ? effectiveTint.opacity(0.8) : Color.secondary.opacity(0.38))
+                        .fill(isDragging ? tint.opacity(0.8) : Color.secondary.opacity(0.38))
                         .frame(width: isDragging ? 34 : 28, height: 3.5)
                         .padding(.top, 5)
                         .animation(.spring(response: 0.22, dampingFraction: 0.8), value: isDragging)
 
                     HStack(spacing: 5) {
                         HStack(spacing: 5) {
-                            Image(systemName: isError ? "exclamationmark.triangle.fill" : providerIcon)
+                            Image(systemName: entry.isError ? "exclamationmark.triangle.fill" : entry.provider.iconName)
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(effectiveTint)
+                                .foregroundColor(tint)
 
-                            Text(isError ? "Помилка" : "ШІ")
+                            Text(entry.isError ? "Помилка" : "ШІ")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundColor(.primary)
 
                             if width >= 220 {
-                                Text(modelName)
+                                Text(entry.modelBadge)
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundColor(.secondary)
                                     .padding(.horizontal, 6)
@@ -374,13 +397,13 @@ struct FloatingAIOverlay: View {
                             isMinimized = true
                         }
 
-                        if !isError {
+                        if !entry.isError {
                             headerIconButton(
                                 systemName: didCopy ? "checkmark" : "doc.on.doc",
                                 tint: didCopy ? .green : .secondary,
                                 label: "Копіювати"
                             ) {
-                                UIPasteboard.general.string = text
+                                UIPasteboard.general.string = entry.text
                                 Haptics.light()
                                 withAnimation(.spring(response: 0.22, dampingFraction: 0.75)) {
                                     didCopy = true
@@ -429,7 +452,7 @@ struct FloatingAIOverlay: View {
 
                 // Auto-fitting Scrollable Answer Body
                 ScrollView(.vertical, showsIndicators: true) {
-                    Text(text)
+                    Text(entry.text)
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -452,10 +475,73 @@ struct FloatingAIOverlay: View {
                         measuredTextHeight = rounded
                     }
                 }
+
+                if showFooterRow {
+                    Divider()
+                        .opacity(0.35)
+
+                    HStack(spacing: 6) {
+                        if historyCount > 1 {
+                            HStack(spacing: 3) {
+                                Button(action: onHistoryPrev) {
+                                    Image(systemName: "chevron.left")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .frame(width: 20, height: 20)
+                                }
+                                .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.84))
+                                .disabled(historyIndex <= 0)
+                                .foregroundColor(historyIndex > 0 ? .primary : .secondary.opacity(0.3))
+
+                                Text("\(historyIndex + 1)/\(historyCount)")
+                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(.secondary)
+
+                                Button(action: onHistoryNext) {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .frame(width: 20, height: 20)
+                                }
+                                .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.84))
+                                .disabled(historyIndex >= historyCount - 1)
+                                .foregroundColor(historyIndex < historyCount - 1 ? .primary : .secondary.opacity(0.3))
+                            }
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 2)
+                            .background(Color(uiColor: .secondarySystemFill))
+                            .clipShape(Capsule())
+                        }
+
+                        Spacer(minLength: 4)
+
+                        if !entry.isError && !entry.isDetailed {
+                            Button(action: {
+                                Haptics.light()
+                                onExplainMore()
+                            }) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "lightbulb.fill")
+                                        .font(.system(size: 10, weight: .semibold))
+                                    Text("Детальніше")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundColor(tint)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(tint.opacity(0.14))
+                                .clipShape(Capsule())
+                            }
+                            .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.92))
+                        }
+                    }
+                    .padding(.leading, 10)
+                    .padding(.trailing, 24)
+                    .padding(.vertical, 5)
+                }
             }
 
             // Bottom-Right Resize Grip
-            ResizeGripView(tint: isResizing ? effectiveTint : .secondary.opacity(0.6))
+            ResizeGripView(tint: isResizing ? tint : .secondary.opacity(0.6))
                 .frame(width: 28, height: 28, alignment: .bottomTrailing)
                 .padding(4)
                 .contentShape(Rectangle())

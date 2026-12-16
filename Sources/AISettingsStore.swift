@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 final class AISettingsStore: ObservableObject {
     private let defaults = UserDefaults.standard
@@ -19,6 +20,33 @@ final class AISettingsStore: ObservableObject {
         didSet { defaults.set(conciseMode, forKey: Keys.conciseMode) }
     }
 
+    @Published var autoFallbackEnabled: Bool {
+        didSet { defaults.set(autoFallbackEnabled, forKey: Keys.autoFallback) }
+    }
+
+    @Published var customPrompt: String {
+        didSet { defaults.set(customPrompt, forKey: Keys.customPrompt) }
+    }
+
+    @Published var cardOpacity: Double {
+        didSet { defaults.set(cardOpacity, forKey: Keys.cardOpacity) }
+    }
+
+    @Published var keepScreenAwake: Bool {
+        didSet {
+            defaults.set(keepScreenAwake, forKey: Keys.keepScreenAwake)
+            applyIdleTimerSetting()
+        }
+    }
+
+    @Published var pageZoomPercent: Int {
+        didSet { defaults.set(pageZoomPercent, forKey: Keys.pageZoomPercent) }
+    }
+
+    @Published var bookmarks: [BookmarkSite] {
+        didSet { saveBookmarks() }
+    }
+
     @Published private var apiKeys: [AIProvider: String] = [:]
     @Published private var modelIDs: [AIProvider: String] = [:]
 
@@ -27,17 +55,23 @@ final class AISettingsStore: ObservableObject {
         static let customEndpoint = "ai_custom_endpoint"
         static let imageQuality = "ai_image_quality"
         static let conciseMode = "ai_concise_mode"
+        static let autoFallback = "ai_auto_fallback"
+        static let customPrompt = "ai_custom_prompt"
+        static let cardOpacity = "ai_card_opacity"
+        static let keepScreenAwake = "app_keep_screen_awake"
+        static let pageZoomPercent = "browser_page_zoom"
+        static let bookmarks = "browser_bookmarks_v1"
 
         static func apiKey(for provider: AIProvider) -> String {
             switch provider {
-            case .gemini: return "gemini_api_key" // Preserves key from earlier versions
+            case .gemini: return "gemini_api_key"
             default: return "ai_api_key_\(provider.rawValue)"
             }
         }
 
         static func modelID(for provider: AIProvider) -> String {
             switch provider {
-            case .gemini: return "gemini_model" // Preserves model from earlier versions
+            case .gemini: return "gemini_model"
             default: return "ai_model_\(provider.rawValue)"
             }
         }
@@ -54,10 +88,36 @@ final class AISettingsStore: ObservableObject {
             .flatMap(ImageQualityOption.init(rawValue:)) ?? .balanced
         self.imageQuality = savedQuality
 
-        if defaults.object(forKey: Keys.conciseMode) != nil {
-            self.conciseMode = defaults.bool(forKey: Keys.conciseMode)
+        self.conciseMode = defaults.object(forKey: Keys.conciseMode) != nil
+            ? defaults.bool(forKey: Keys.conciseMode)
+            : true
+
+        self.autoFallbackEnabled = defaults.object(forKey: Keys.autoFallback) != nil
+            ? defaults.bool(forKey: Keys.autoFallback)
+            : true
+
+        self.customPrompt = defaults.string(forKey: Keys.customPrompt) ?? ""
+
+        let savedOpacity = defaults.object(forKey: Keys.cardOpacity) != nil
+            ? defaults.double(forKey: Keys.cardOpacity)
+            : 0.95
+        self.cardOpacity = min(max(savedOpacity, 0.45), 1.0)
+
+        self.keepScreenAwake = defaults.object(forKey: Keys.keepScreenAwake) != nil
+            ? defaults.bool(forKey: Keys.keepScreenAwake)
+            : true
+
+        let savedZoom = defaults.object(forKey: Keys.pageZoomPercent) != nil
+            ? defaults.integer(forKey: Keys.pageZoomPercent)
+            : 100
+        self.pageZoomPercent = min(max(savedZoom, 70), 150)
+
+        if let data = defaults.data(forKey: Keys.bookmarks),
+           let decoded = try? JSONDecoder().decode([BookmarkSite].self, from: data),
+           !decoded.isEmpty {
+            self.bookmarks = decoded
         } else {
-            self.conciseMode = true
+            self.bookmarks = BookmarkSite.defaultBookmarks
         }
 
         var loadedKeys: [AIProvider: String] = [:]
@@ -73,7 +133,18 @@ final class AISettingsStore: ObservableObject {
         }
         self.apiKeys = loadedKeys
         self.modelIDs = loadedModels
+
+        applyIdleTimerSetting()
     }
+
+    func applyIdleTimerSetting() {
+        let shouldDisable = keepScreenAwake
+        DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = shouldDisable
+        }
+    }
+
+    // MARK: - Provider Keys & Models
 
     func apiKey(for provider: AIProvider) -> String {
         apiKeys[provider] ?? ""
@@ -89,11 +160,6 @@ final class AISettingsStore: ObservableObject {
             get: { self.apiKey(for: provider) },
             set: { self.setAPIKey($0, for: provider) }
         )
-    }
-
-    func modelID(for provider: AIProvider) -> String {
-        let value = modelIDs[provider] ?? ""
-        return value.isEmpty ? provider.defaultModelID : value
     }
 
     func rawModelID(for provider: AIProvider) -> String {
@@ -127,8 +193,11 @@ final class AISettingsStore: ObservableObject {
         isConfigured(provider: selectedProvider)
     }
 
-    var activeRequestConfig: AIRequestConfig {
-        let provider = selectedProvider
+    var configuredFallbackCount: Int {
+        AIProvider.allCases.filter { $0 != selectedProvider && isConfigured(provider: $0) }.count
+    }
+
+    func requestConfig(for provider: AIProvider, detailed: Bool = false) -> AIRequestConfig {
         let resolvedModel = rawModelID(for: provider).trimmingCharacters(in: .whitespacesAndNewlines)
         return AIRequestConfig(
             provider: provider,
@@ -136,7 +205,50 @@ final class AISettingsStore: ObservableObject {
             modelID: resolvedModel.isEmpty ? provider.defaultModelID : resolvedModel,
             customEndpoint: customEndpoint.trimmingCharacters(in: .whitespacesAndNewlines),
             quality: imageQuality,
-            concise: conciseMode
+            concise: conciseMode,
+            customPrompt: customPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
+            detailedOverride: detailed
         )
+    }
+
+    var activeRequestConfig: AIRequestConfig {
+        requestConfig(for: selectedProvider)
+    }
+
+    func requestQueue(detailed: Bool = false) -> [AIRequestConfig] {
+        let primary = requestConfig(for: selectedProvider, detailed: detailed)
+        guard autoFallbackEnabled else { return [primary] }
+
+        var queue = [primary]
+        for candidate in AIProvider.allCases where candidate != selectedProvider && isConfigured(provider: candidate) {
+            queue.append(requestConfig(for: candidate, detailed: detailed))
+        }
+        return queue
+    }
+
+    // MARK: - Bookmarks & Zoom
+
+    func addBookmark(_ site: BookmarkSite) {
+        guard !bookmarks.contains(where: { $0.urlString.lowercased() == site.urlString.lowercased() }) else { return }
+        bookmarks.append(site)
+    }
+
+    func removeBookmark(id: String) {
+        guard bookmarks.count > 1 else { return }
+        bookmarks.removeAll { $0.id == id }
+    }
+
+    func resetBookmarks() {
+        bookmarks = BookmarkSite.defaultBookmarks
+    }
+
+    func adjustZoom(by delta: Int) {
+        pageZoomPercent = min(max(pageZoomPercent + delta, 70), 150)
+    }
+
+    private func saveBookmarks() {
+        if let encoded = try? JSONEncoder().encode(bookmarks) {
+            defaults.set(encoded, forKey: Keys.bookmarks)
+        }
     }
 }

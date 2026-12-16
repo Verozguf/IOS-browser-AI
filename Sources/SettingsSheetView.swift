@@ -1,0 +1,677 @@
+import SwiftUI
+import UIKit
+
+struct SettingsSheetView: View {
+    @ObservedObject var aiSettings: AISettingsStore
+    let onClearCache: (@escaping () -> Void) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var revealKey = false
+    @State private var showClearAlert = false
+    @State private var cacheCleared = false
+    @State private var testResult: ConnectionTestResult = .idle
+
+    @State private var newSiteTitle = ""
+    @State private var newSiteURL = ""
+    @State private var showAddSiteForm = false
+
+    private var provider: AIProvider {
+        aiSettings.selectedProvider
+    }
+
+    private var currentKey: String {
+        aiSettings.apiKey(for: provider)
+    }
+
+    private var currentModel: String {
+        aiSettings.rawModelID(for: provider)
+    }
+
+    private var availableTemplates: [BookmarkSite] {
+        BookmarkSite.suggestedTemplates.filter { template in
+            !aiSettings.bookmarks.contains {
+                $0.urlString.lowercased() == template.urlString.lowercased()
+            }
+        }
+    }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                providerSelectorSection
+                connectionSection
+                modelSection
+                promptAndAppearanceSection
+                bookmarksSection
+                browserAndDisplaySection
+                versionSection
+            }
+            .navigationTitle("Налаштування")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") {
+                        dismiss()
+                    }
+                }
+            }
+            .alert("Очистити дані сайтів?", isPresented: $showClearAlert) {
+                Button("Скасувати", role: .cancel) {}
+                Button("Очистити", role: .destructive) {
+                    onClearCache {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                            cacheCleared = true
+                        }
+                        Haptics.success()
+                    }
+                }
+            } message: {
+                Text("Буде видалено кеш, cookies та збережені сесії входу на сайтах.")
+            }
+        }
+        .navigationViewStyle(.stack)
+    }
+
+    // MARK: - Provider Selector
+
+    private var providerSelectorSection: some View {
+        Section(
+            header: Text("Провайдер ШІ"),
+            footer: Text("Підказка: свайпайте вліво або вправо по кнопці ШІ на нижній панелі (або утримуйте її), щоб миттєво перемикати провайдерів.")
+        ) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(AIProvider.allCases) { item in
+                            providerChip(for: item) {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                    aiSettings.selectedProvider = item
+                                    testResult = .idle
+                                    proxy.scrollTo(item, anchor: .center)
+                                }
+                            }
+                            .id(item)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .onAppear {
+                    proxy.scrollTo(provider, anchor: .center)
+                }
+            }
+
+            Toggle(isOn: $aiSettings.autoFallbackEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Авто-резервний ШІ")
+                        .font(.system(size: 15, weight: .medium))
+                    Text(fallbackSubtitle)
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+    }
+
+    private var fallbackSubtitle: String {
+        let count = aiSettings.configuredFallbackCount
+        if count == 0 {
+            return "Додайте ще один ключ, щоб при помилці/ліміті 429 запит йшов на запасний ШІ."
+        }
+        return "Готових запасних провайдерів: \(count). Переключиться сам при ліміті чи збої."
+    }
+
+    // MARK: - Connection & Ping Test
+
+    private var connectionSection: some View {
+        Section(
+            header: Text("Підключення (\(provider.displayName))"),
+            footer: Text(provider.keyFooterHint)
+        ) {
+            HStack(spacing: 8) {
+                let ready = aiSettings.isConfigured(provider: provider)
+                Image(systemName: ready ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundColor(ready ? .green : .orange)
+                Text(connectionStatusText(ready: ready))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(ready ? .primary : .orange)
+            }
+            .animation(.easeInOut(duration: 0.2), value: aiSettings.isConfigured(provider: provider))
+
+            if provider == .custom {
+                HStack(spacing: 8) {
+                    TextField("https://api.example.com/v1/chat/completions", text: $aiSettings.customEndpoint)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .disableAutocorrection(true)
+
+                    if !aiSettings.customEndpoint.isEmpty {
+                        Button(action: {
+                            Haptics.light()
+                            aiSettings.customEndpoint = ""
+                            testResult = .idle
+                        }) {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                Group {
+                    if revealKey {
+                        TextField(provider.keyPlaceholder, text: aiSettings.apiKeyBinding(for: provider))
+                    } else {
+                        SecureField(provider.keyPlaceholder, text: aiSettings.apiKeyBinding(for: provider))
+                    }
+                }
+                .textInputAutocapitalization(.never)
+                .disableAutocorrection(true)
+
+                Button(action: {
+                    Haptics.light()
+                    revealKey.toggle()
+                }) {
+                    Image(systemName: revealKey ? "eye.slash" : "eye")
+                        .foregroundColor(.secondary)
+                }
+                .buttonStyle(.borderless)
+            }
+
+            HStack(spacing: 12) {
+                Button(action: pasteKey) {
+                    Label("Вставити ключ", systemImage: "doc.on.clipboard")
+                        .font(.system(size: 14, weight: .medium))
+                }
+                .buttonStyle(.borderless)
+
+                if !currentKey.isEmpty {
+                    Spacer()
+                    Button(role: .destructive, action: {
+                        Haptics.light()
+                        aiSettings.setAPIKey("", for: provider)
+                        testResult = .idle
+                    }) {
+                        Label("Очистити", systemImage: "trash")
+                            .font(.system(size: 14, weight: .medium))
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+
+            // Live API Connection Ping Test
+            VStack(alignment: .leading, spacing: 6) {
+                Button(action: runConnectionTest) {
+                    HStack(spacing: 8) {
+                        if testResult == .testing {
+                            ProgressView()
+                                .scaleEffect(0.85)
+                        } else {
+                            Image(systemName: "antenna.radiowaves.left.and.right")
+                                .foregroundColor(provider.accentColor)
+                        }
+                        Text(testResult == .testing ? "Перевіряю підключення..." : "Перевірити ключ і модель")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(.primary)
+                        Spacer()
+                        if case .success(let ms) = testResult {
+                            Text("\(ms) мс")
+                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                .foregroundColor(.green)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.green.opacity(0.14))
+                                .clipShape(Capsule())
+                        }
+                    }
+                }
+                .buttonStyle(.borderless)
+                .disabled(testResult == .testing)
+
+                switch testResult {
+                case .success(let ms):
+                    Label("Працює стабільно (\(ms) мс)", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.green)
+                case .failure(let message):
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.orange)
+                case .idle, .testing:
+                    EmptyView()
+                }
+            }
+
+            if let url = provider.consoleURL, let title = provider.consoleTitle {
+                Link(destination: url) {
+                    HStack {
+                        Label("Відкрити \(title)", systemImage: "key.fill")
+                        Spacer()
+                        Image(systemName: "arrow.up.right.square")
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Model Selection
+
+    private var modelSection: some View {
+        Section(
+            header: Text("Модель (\(provider.displayName))"),
+            footer: Text("Можна обрати готову модель або вручну ввести будь-який актуальний Model ID із підтримкою зображень (Vision).")
+        ) {
+            ForEach(provider.presets) { preset in
+                Button(action: {
+                    Haptics.selection()
+                    aiSettings.setModelID(preset.id, for: provider)
+                    testResult = .idle
+                }) {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(preset.displayName)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundColor(.primary)
+                            Text(preset.subtitle)
+                                .font(.system(size: 12))
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        if currentModel.trimmingCharacters(in: .whitespacesAndNewlines) == preset.id {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(provider.accentColor)
+                                .transition(.scale.combined(with: .opacity))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.98))
+            }
+
+            HStack(spacing: 8) {
+                Text("Model ID")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.secondary)
+                TextField(provider.defaultModelID, text: aiSettings.modelIDBinding(for: provider))
+                    .font(.system(size: 14, design: .monospaced))
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .disableAutocorrection(true)
+            }
+        }
+    }
+
+    // MARK: - Prompt, Quality & Overlay Opacity
+
+    private var promptAndAppearanceSection: some View {
+        Section(
+            header: Text("Промпт і плашка ШІ"),
+            footer: Text("Якщо поле «Свій промпт» порожнє, використовується стандартна інструкція. Менша прозорість дозволяє бачити текст тесту крізь плашку.")
+        ) {
+            Toggle("Максимально коротка відповідь", isOn: $aiSettings.conciseMode)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Свій промпт (необов'язково)")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    if !aiSettings.customPrompt.isEmpty {
+                        Button("Скинути") {
+                            Haptics.light()
+                            aiSettings.customPrompt = ""
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .buttonStyle(.borderless)
+                    }
+                }
+
+                TextField(
+                    "Напр.: Дай тільки літеру відповіді українською",
+                    text: $aiSettings.customPrompt
+                )
+                .font(.system(size: 14))
+            }
+            .padding(.vertical, 2)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Якість знімка")
+                    .font(.system(size: 14, weight: .medium))
+                Picker("Якість знімка", selection: $aiSettings.imageQuality) {
+                    ForEach(ImageQualityOption.allCases) { quality in
+                        Text(quality.title).tag(quality)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            .padding(.vertical, 2)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Прозорість плашки ШІ")
+                        .font(.system(size: 14, weight: .medium))
+                    Spacer()
+                    Text("\(Int(round(aiSettings.cardOpacity * 100)))%")
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.secondary)
+                }
+
+                Slider(value: $aiSettings.cardOpacity, in: 0.45...1.0, step: 0.05)
+                    .tint(provider.accentColor)
+
+                // Compact live opacity preview
+                HStack(spacing: 6) {
+                    Image(systemName: provider.iconName)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(provider.accentColor)
+                    Text("Приклад плашки: Правильна відповідь — Б")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.ultraThinMaterial)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(provider.accentColor.opacity(0.35), lineWidth: 0.8)
+                )
+                .opacity(aiSettings.cardOpacity)
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    // MARK: - Bookmarks / Platforms
+
+    private var bookmarksSection: some View {
+        Section(
+            header: Text("Швидкі сайти (верхня панель)"),
+            footer: Text("Додавайте потрібні платформи — якщо сайтів більше двох, верхня панель автоматично прокручується вбік.")
+        ) {
+            ForEach(aiSettings.bookmarks) { site in
+                HStack(spacing: 10) {
+                    Image(systemName: site.iconName)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 26, height: 26)
+                        .background(site.accentColor)
+                        .clipShape(Circle())
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(site.title)
+                            .font(.system(size: 14, weight: .semibold))
+                        Text(site.urlString)
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+
+                    if aiSettings.bookmarks.count > 1 {
+                        Button(action: {
+                            Haptics.light()
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                aiSettings.removeBookmark(id: site.id)
+                            }
+                        }) {
+                            Image(systemName: "minus.circle.fill")
+                                .font(.system(size: 18))
+                                .foregroundColor(.red.opacity(0.8))
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
+
+            if !availableTemplates.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Швидко додати платформу")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.secondary)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(availableTemplates) { template in
+                                Button(action: {
+                                    Haptics.selection()
+                                    withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                                        aiSettings.addBookmark(template)
+                                    }
+                                }) {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "plus.circle.fill")
+                                            .font(.system(size: 12, weight: .semibold))
+                                        Text(template.title)
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                    }
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(template.accentColor)
+                                    .clipShape(Capsule())
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+
+            if showAddSiteForm {
+                VStack(spacing: 8) {
+                    TextField("Назва (напр. Тести)", text: $newSiteTitle)
+                        .font(.system(size: 14))
+                    TextField("Посилання (https://...)", text: $newSiteURL)
+                        .font(.system(size: 14))
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .disableAutocorrection(true)
+
+                    HStack {
+                        Button("Скасувати") {
+                            showAddSiteForm = false
+                            newSiteTitle = ""
+                            newSiteURL = ""
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundColor(.secondary)
+
+                        Spacer()
+
+                        Button("Зберегти сайт") {
+                            let site = BookmarkSite.custom(title: newSiteTitle, urlString: newSiteURL)
+                            aiSettings.addBookmark(site)
+                            Haptics.success()
+                            showAddSiteForm = false
+                            newSiteTitle = ""
+                            newSiteURL = ""
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(
+                            newSiteTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                            newSiteURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        )
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                }
+                .padding(.vertical, 4)
+            } else {
+                HStack {
+                    Button(action: {
+                        Haptics.light()
+                        showAddSiteForm = true
+                    }) {
+                        Label("Додати свій сайт", systemImage: "plus.circle.fill")
+                            .font(.system(size: 14, weight: .medium))
+                    }
+                    .buttonStyle(.borderless)
+
+                    Spacer()
+
+                    if aiSettings.bookmarks != BookmarkSite.defaultBookmarks {
+                        Button("Скинути") {
+                            Haptics.light()
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                aiSettings.resetBookmarks()
+                            }
+                        }
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Browser, Zoom & Keep Awake
+
+    private var browserAndDisplaySection: some View {
+        Section(header: Text("Браузер і екран")) {
+            HStack {
+                Label("Масштаб сторінок", systemImage: "textformat.size.larger")
+                    .font(.system(size: 14, weight: .medium))
+                Spacer()
+                HStack(spacing: 6) {
+                    Button(action: {
+                        Haptics.selection()
+                        aiSettings.adjustZoom(by: -10)
+                    }) {
+                        Text("A−")
+                            .font(.system(size: 13, weight: .semibold))
+                            .frame(width: 32, height: 28)
+                            .background(Color(uiColor: .secondarySystemFill))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(aiSettings.pageZoomPercent <= 70)
+
+                    Button(action: {
+                        Haptics.selection()
+                        aiSettings.pageZoomPercent = 100
+                    }) {
+                        Text("\(aiSettings.pageZoomPercent)%")
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .frame(minWidth: 46, minHeight: 28)
+                            .foregroundColor(.primary)
+                    }
+                    .buttonStyle(.borderless)
+
+                    Button(action: {
+                        Haptics.selection()
+                        aiSettings.adjustZoom(by: 10)
+                    }) {
+                        Text("A+")
+                            .font(.system(size: 13, weight: .semibold))
+                            .frame(width: 32, height: 28)
+                            .background(Color(uiColor: .secondarySystemFill))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(aiSettings.pageZoomPercent >= 150)
+                }
+            }
+
+            Toggle(isOn: $aiSettings.keepScreenAwake) {
+                Label("Не вимикати екран (анти-сон)", systemImage: "sun.max.fill")
+                    .font(.system(size: 14, weight: .medium))
+            }
+
+            Button(role: .destructive, action: { showClearAlert = true }) {
+                HStack {
+                    Label("Очистити кеш і cookies", systemImage: "trash")
+                    Spacer()
+                    if cacheCleared {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(.green)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
+            }
+        }
+    }
+
+    private var versionSection: some View {
+        Section {
+            HStack {
+                Text("Версія додатка")
+                    .foregroundColor(.secondary)
+                Spacer()
+                Text("BypassBrowser \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5")")
+                    .foregroundColor(.secondary)
+            }
+            .font(.system(size: 13))
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func providerChip(for item: AIProvider, onSelect: @escaping () -> Void) -> some View {
+        let isSelected = item == provider
+        let isReady = aiSettings.isConfigured(provider: item)
+
+        return Button(action: {
+            Haptics.selection()
+            revealKey = false
+            onSelect()
+        }) {
+            HStack(spacing: 6) {
+                Image(systemName: item.iconName)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(item.displayName)
+                    .font(.system(size: 13, weight: .semibold))
+                if isReady {
+                    Circle()
+                        .fill(isSelected ? Color.white : Color.green)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .foregroundColor(isSelected ? .white : .primary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(isSelected ? item.accentColor : Color(uiColor: .secondarySystemFill))
+            .clipShape(Capsule())
+            .shadow(color: isSelected ? item.accentColor.opacity(0.32) : .clear, radius: 5, x: 0, y: 2)
+        }
+        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.94))
+    }
+
+    private func connectionStatusText(ready: Bool) -> String {
+        if provider == .custom {
+            return ready ? "Custom API налаштовано" : "Вкажіть URL і Model ID"
+        }
+        return ready ? "Ключ збережено" : "Ключ не вказано"
+    }
+
+    private func pasteKey() {
+        if let pasted = UIPasteboard.general.string {
+            aiSettings.setAPIKey(pasted.trimmingCharacters(in: .whitespacesAndNewlines), for: provider)
+            testResult = .idle
+            Haptics.light()
+        }
+    }
+
+    private func runConnectionTest() {
+        Haptics.light()
+        testResult = .testing
+        let config = aiSettings.requestConfig(for: provider)
+        AIService.testConnection(config: config) { result in
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                testResult = result
+            }
+            if case .success = result {
+                Haptics.success()
+            } else {
+                Haptics.error()
+            }
+        }
+    }
+}

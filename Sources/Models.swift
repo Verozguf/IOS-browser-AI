@@ -1,53 +1,126 @@
 import SwiftUI
 
-enum QuickSite: String, CaseIterable, Identifiable {
-    case naurok
-    case vseosvita
+enum BookmarkColor: String, Codable, CaseIterable, Identifiable {
+    case orange
+    case green
+    case blue
+    case purple
+    case pink
+    case indigo
+    case teal
 
     var id: String { rawValue }
 
-    var title: String {
+    var color: Color {
         switch self {
-        case .naurok: return "На Урок"
-        case .vseosvita: return "Всеосвіта"
+        case .orange: return Color(red: 0.96, green: 0.52, blue: 0.14)
+        case .green: return Color(red: 0.16, green: 0.62, blue: 0.45)
+        case .blue: return .blue
+        case .purple: return .purple
+        case .pink: return .pink
+        case .indigo: return .indigo
+        case .teal: return .teal
         }
     }
+}
 
-    var iconName: String {
-        switch self {
-        case .naurok: return "graduationcap.fill"
-        case .vseosvita: return "book.fill"
-        }
-    }
-
-    var urlString: String {
-        switch self {
-        case .naurok: return "https://naurok.com.ua/test/join"
-        case .vseosvita: return "https://vseosvita.ua/go"
-        }
-    }
-
-    var hostSuffixes: [String] {
-        switch self {
-        case .naurok: return ["naurok.com.ua", "naurok.ua"]
-        case .vseosvita: return ["vseosvita.ua"]
-        }
-    }
+struct BookmarkSite: Codable, Identifiable, Equatable, Hashable {
+    let id: String
+    var title: String
+    var urlString: String
+    var iconName: String
+    var color: BookmarkColor
+    var hostSuffixes: [String]
 
     var accentColor: Color {
-        switch self {
-        case .naurok: return Color(red: 0.96, green: 0.52, blue: 0.14)
-        case .vseosvita: return Color(red: 0.16, green: 0.62, blue: 0.45)
-        }
+        color.color
     }
 
-    static func matching(url: URL?) -> QuickSite? {
-        guard let host = url?.host?.lowercased() else { return nil }
-        return allCases.first { site in
-            site.hostSuffixes.contains { suffix in
-                host == suffix || host.hasSuffix(".\(suffix)")
+    func matches(url: URL?) -> Bool {
+        guard let host = url?.host?.lowercased(), !host.isEmpty else { return false }
+        if !hostSuffixes.isEmpty {
+            return hostSuffixes.contains { suffix in
+                let lower = suffix.lowercased()
+                return host == lower || host.hasSuffix(".\(lower)")
             }
         }
+        guard let bookmarkHost = URL(string: urlString)?.host?.lowercased() else { return false }
+        let normalizedBookmark = bookmarkHost.hasPrefix("www.") ? String(bookmarkHost.dropFirst(4)) : bookmarkHost
+        return host == normalizedBookmark || host.hasSuffix(".\(normalizedBookmark)")
+    }
+
+    static let naurok = BookmarkSite(
+        id: "builtin_naurok",
+        title: "На Урок",
+        urlString: "https://naurok.com.ua/test/join",
+        iconName: "graduationcap.fill",
+        color: .orange,
+        hostSuffixes: ["naurok.com.ua", "naurok.ua"]
+    )
+
+    static let vseosvita = BookmarkSite(
+        id: "builtin_vseosvita",
+        title: "Всеосвіта",
+        urlString: "https://vseosvita.ua/go",
+        iconName: "book.fill",
+        color: .green,
+        hostSuffixes: ["vseosvita.ua"]
+    )
+
+    static let defaultBookmarks: [BookmarkSite] = [
+        .naurok,
+        .vseosvita
+    ]
+
+    static let suggestedTemplates: [BookmarkSite] = [
+        BookmarkSite(
+            id: "template_classtime",
+            title: "Classtime",
+            urlString: "https://www.classtime.com/code/",
+            iconName: "clock.fill",
+            color: .blue,
+            hostSuffixes: ["classtime.com"]
+        ),
+        BookmarkSite(
+            id: "template_kahoot",
+            title: "Kahoot!",
+            urlString: "https://kahoot.it",
+            iconName: "gamecontroller.fill",
+            color: .purple,
+            hostSuffixes: ["kahoot.it", "kahoot.com"]
+        ),
+        BookmarkSite(
+            id: "template_quizizz",
+            title: "Quizizz",
+            urlString: "https://quizizz.com/join",
+            iconName: "list.bullet.rectangle.fill",
+            color: .pink,
+            hostSuffixes: ["quizizz.com"]
+        ),
+        BookmarkSite(
+            id: "template_gforms",
+            title: "Google Forms",
+            urlString: "https://docs.google.com/forms",
+            iconName: "doc.text.fill",
+            color: .indigo,
+            hostSuffixes: ["docs.google.com", "forms.gle"]
+        )
+    ]
+
+    static func custom(title: String, urlString: String) -> BookmarkSite {
+        let trimmedURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedURL = trimmedURL.contains("://") ? trimmedURL : "https://\(trimmedURL)"
+        let host = URL(string: normalizedURL)?.host?.lowercased() ?? ""
+        let cleanHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+
+        return BookmarkSite(
+            id: "custom_\(UUID().uuidString)",
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            urlString: normalizedURL,
+            iconName: "globe",
+            color: .teal,
+            hostSuffixes: cleanHost.isEmpty ? [] : [cleanHost]
+        )
     }
 }
 
@@ -281,6 +354,8 @@ struct AIRequestConfig {
     let customEndpoint: String
     let quality: ImageQualityOption
     let concise: Bool
+    let customPrompt: String
+    let detailedOverride: Bool
 
     var badgeText: String {
         let trimmedModel = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -305,6 +380,80 @@ struct AIRequestConfig {
             return trimmedModel.isEmpty ? "Custom" : String(trimmedModel.prefix(16))
         }
     }
+
+    func withDetailedOverride(_ detailed: Bool) -> AIRequestConfig {
+        AIRequestConfig(
+            provider: provider,
+            apiKey: apiKey,
+            modelID: modelID,
+            customEndpoint: customEndpoint,
+            quality: quality,
+            concise: concise,
+            customPrompt: customPrompt,
+            detailedOverride: detailed
+        )
+    }
+}
+
+struct AIAnswerEntry: Identifiable, Equatable {
+    let id: UUID
+    let text: String
+    let isError: Bool
+    let modelBadge: String
+    let provider: AIProvider
+    let isDetailed: Bool
+    let usedFallback: Bool
+
+    init(
+        id: UUID = UUID(),
+        text: String,
+        isError: Bool,
+        modelBadge: String,
+        provider: AIProvider,
+        isDetailed: Bool = false,
+        usedFallback: Bool = false
+    ) {
+        self.id = id
+        self.text = text
+        self.isError = isError
+        self.modelBadge = modelBadge
+        self.provider = provider
+        self.isDetailed = isDetailed
+        self.usedFallback = usedFallback
+    }
+}
+
+enum ClipboardSuggestion: Equatable {
+    case webURL
+    case joinCode
+
+    var title: String {
+        switch self {
+        case .webURL: return "Скопійовано посилання"
+        case .joinCode: return "Скопійовано код тесту"
+        }
+    }
+
+    var actionTitle: String {
+        switch self {
+        case .webURL: return "Відкрити"
+        case .joinCode: return "Вставити"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .webURL: return "link"
+        case .joinCode: return "number"
+        }
+    }
+}
+
+enum ConnectionTestResult: Equatable {
+    case idle
+    case testing
+    case success(latencyMs: Int)
+    case failure(String)
 }
 
 enum ImageQualityOption: String, CaseIterable, Identifiable {

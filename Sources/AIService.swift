@@ -52,8 +52,9 @@ enum AIService {
     }()
 
     static func buildRequest(
-        base64Image: String,
-        config: AIRequestConfig
+        base64Image: String?,
+        config: AIRequestConfig,
+        pingTextOverride: String? = nil
     ) throws -> URLRequest {
         let model = config.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !model.isEmpty else { throw AIServiceError.missingModelID }
@@ -63,9 +64,18 @@ enum AIService {
             throw AIServiceError.missingAPIKey(config.provider)
         }
 
-        let prompt = config.concise
-            ? "На скріншоті тест або завдання. Дай тільки правильну відповідь максимально коротко, без зайвих пояснень."
-            : "На скріншоті тест або завдання. Вкажи правильну відповідь та дуже коротке пояснення (1–2 речення)."
+        let prompt: String
+        if let override = pingTextOverride {
+            prompt = override
+        } else if config.detailedOverride {
+            prompt = "На скріншоті тест або завдання. Дай чітке покрокове пояснення розв'язку та виділи фінальну правильну відповідь. Відповідай українською."
+        } else if !config.customPrompt.isEmpty {
+            prompt = config.customPrompt
+        } else if config.concise {
+            prompt = "На скріншоті тест або завдання. Дай тільки правильну відповідь максимально коротко, без зайвих пояснень."
+        } else {
+            prompt = "На скріншоті тест або завдання. Вкажи правильну відповідь та дуже коротке пояснення (1–2 речення)."
+        }
 
         switch config.provider {
         case .gemini:
@@ -82,6 +92,51 @@ enum AIService {
                 apiKey: key
             )
         }
+    }
+
+    static func testConnection(
+        config: AIRequestConfig,
+        completion: @escaping (ConnectionTestResult) -> Void
+    ) {
+        let request: URLRequest
+        do {
+            request = try buildRequest(
+                base64Image: nil,
+                config: config,
+                pingTextOverride: "Reply with OK"
+            )
+        } catch {
+            DispatchQueue.main.async {
+                completion(.failure(error.localizedDescription))
+            }
+            return
+        }
+
+        let startedAt = CFAbsoluteTimeGetCurrent()
+        let task = session.dataTask(with: request) { data, response, error in
+            let elapsedMs = max(1, Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1000))
+            DispatchQueue.main.async {
+                if let error = error {
+                    completion(.failure(AIServiceError.network(error).localizedDescription))
+                    return
+                }
+                guard let data = data else {
+                    completion(.failure(AIServiceError.invalidResponse.localizedDescription))
+                    return
+                }
+                do {
+                    _ = try parseResponse(
+                        data: data,
+                        httpResponse: response as? HTTPURLResponse,
+                        provider: config.provider
+                    )
+                    completion(.success(latencyMs: elapsedMs))
+                } catch {
+                    completion(.failure(error.localizedDescription))
+                }
+            }
+        }
+        task.resume()
     }
 
     static func parseResponse(
@@ -126,7 +181,7 @@ enum AIService {
     // MARK: - Request Builders
 
     private static func buildGeminiRequest(
-        base64Image: String,
+        base64Image: String?,
         prompt: String,
         model: String,
         apiKey: String
@@ -137,19 +192,19 @@ enum AIService {
             throw AIServiceError.invalidURL
         }
 
+        var parts: [[String: Any]] = [["text": prompt]]
+        if let base64Image = base64Image {
+            parts.append([
+                "inline_data": [
+                    "mime_type": "image/jpeg",
+                    "data": base64Image
+                ]
+            ])
+        }
+
         let body: [String: Any] = [
             "contents": [
-                [
-                    "parts": [
-                        ["text": prompt],
-                        [
-                            "inline_data": [
-                                "mime_type": "image/jpeg",
-                                "data": base64Image
-                            ]
-                        ]
-                    ]
-                ]
+                ["parts": parts]
             ]
         ]
 
@@ -165,7 +220,7 @@ enum AIService {
     private static func buildOpenAICompatibleRequest(
         provider: AIProvider,
         customEndpoint: String,
-        base64Image: String,
+        base64Image: String?,
         prompt: String,
         model: String,
         apiKey: String
@@ -189,20 +244,27 @@ enum AIService {
             throw AIServiceError.invalidURL
         }
 
+        let messageContent: Any
+        if let base64Image = base64Image {
+            messageContent = [
+                ["type": "text", "text": prompt],
+                [
+                    "type": "image_url",
+                    "image_url": [
+                        "url": "data:image/jpeg;base64,\(base64Image)"
+                    ]
+                ]
+            ]
+        } else {
+            messageContent = prompt
+        }
+
         let body: [String: Any] = [
             "model": model,
             "messages": [
                 [
                     "role": "user",
-                    "content": [
-                        ["type": "text", "text": prompt],
-                        [
-                            "type": "image_url",
-                            "image_url": [
-                                "url": "data:image/jpeg;base64,\(base64Image)"
-                            ]
-                        ]
-                    ]
+                    "content": messageContent
                 ]
             ]
         ]
@@ -223,7 +285,7 @@ enum AIService {
     }
 
     private static func buildAnthropicRequest(
-        base64Image: String,
+        base64Image: String?,
         prompt: String,
         model: String,
         apiKey: String
@@ -233,26 +295,26 @@ enum AIService {
             throw AIServiceError.invalidURL
         }
 
+        var contentBlocks: [[String: Any]] = []
+        if let base64Image = base64Image {
+            contentBlocks.append([
+                "type": "image",
+                "source": [
+                    "type": "base64",
+                    "media_type": "image/jpeg",
+                    "data": base64Image
+                ]
+            ])
+        }
+        contentBlocks.append(["type": "text", "text": prompt])
+
         let body: [String: Any] = [
             "model": model,
-            "max_tokens": 1024,
+            "max_tokens": base64Image == nil ? 64 : 1024,
             "messages": [
                 [
                     "role": "user",
-                    "content": [
-                        [
-                            "type": "image",
-                            "source": [
-                                "type": "base64",
-                                "media_type": "image/jpeg",
-                                "data": base64Image
-                            ]
-                        ],
-                        [
-                            "type": "text",
-                            "text": prompt
-                        ]
-                    ]
+                    "content": contentBlocks
                 ]
             ]
         ]
@@ -360,7 +422,6 @@ enum AIService {
     }
 
     private static func cleanReasoningTags(_ text: String) -> String {
-        // Strip <think>...</think> blocks emitted by some OpenRouter / open-weight reasoning models
         let pattern = "(?s)<think>.*?</think>"
         guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
             return text

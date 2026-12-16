@@ -5,6 +5,7 @@ import UIKit
 struct BypassWebView: UIViewRepresentable {
     @ObservedObject var viewModel: WebViewModel
     let initialURL: URL
+    let pageZoomPercent: Int
 
     private static let bypassScript = """
     (function() {
@@ -66,6 +67,7 @@ struct BypassWebView: UIViewRepresentable {
         webView.backgroundColor = .systemBackground
         webView.scrollView.backgroundColor = .systemBackground
         webView.scrollView.keyboardDismissMode = .onDrag
+        webView.pageZoom = CGFloat(min(max(pageZoomPercent, 70), 150)) / 100.0
 
         let refreshControl = UIRefreshControl()
         refreshControl.addTarget(
@@ -84,6 +86,10 @@ struct BypassWebView: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {
         if viewModel.webView !== uiView {
             viewModel.webView = uiView
+        }
+        let desiredZoom = CGFloat(min(max(pageZoomPercent, 70), 150)) / 100.0
+        if abs(uiView.pageZoom - desiredZoom) > 0.005 {
+            uiView.pageZoom = desiredZoom
         }
     }
 
