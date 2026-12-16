@@ -6,104 +6,200 @@ struct BypassWebView: UIViewRepresentable {
     @ObservedObject var viewModel: WebViewModel
     let initialURL: URL
     let pageZoomPercent: Int
-    let enhancedAntiCheat: Bool
+    let bypassMode: BypassProtectionMode
+    let unlockCopySelection: Bool
 
-    private static let bypassScript = """
+    /// Zero-footprint event suppression: runs at document-start BEFORE page scripts without
+    /// modifying EventTarget.prototype.addEventListener or Fullscreen API.
+    /// Real browser leave/background events (isTrusted === true) are stopped in capture phase,
+    /// while synthetic anti-cheat probe events (isTrusted === false) pass through untouched.
+    private static let eventsOnlyScript = """
     (function() {
-        Object.defineProperty(document, 'hidden', { get: () => false, configurable: true });
-        Object.defineProperty(document, 'visibilityState', { get: () => 'visible', configurable: true });
-        Object.defineProperty(document, 'webkitHidden', { get: () => false, configurable: true });
-        Object.defineProperty(document, 'webkitVisibilityState', { get: () => 'visible', configurable: true });
+        'use strict';
+        const stopTrusted = function(e) {
+            if (e && e.isTrusted) {
+                e.stopImmediatePropagation();
+            }
+        };
+        const stopTrustedTopLevel = function(e) {
+            if (e && e.isTrusted && (e.target === window || e.target === document || e.target === document.documentElement)) {
+                e.stopImmediatePropagation();
+            }
+        };
 
-        Object.defineProperty(document, 'fullscreenElement', { get: () => document.documentElement, configurable: true });
-        Object.defineProperty(document, 'webkitFullscreenElement', { get: () => document.documentElement, configurable: true });
-
-        const fakeFullscreen = () => Promise.resolve();
-        Element.prototype.requestFullscreen = fakeFullscreen;
-        Element.prototype.webkitRequestFullscreen = fakeFullscreen;
-
-        const blockedEvents = [
+        const docEvents = [
             'visibilitychange',
             'webkitvisibilitychange',
-            'blur',
-            'pagehide',
             'fullscreenchange',
             'webkitfullscreenchange'
         ];
-        const origAddEventListener = EventTarget.prototype.addEventListener;
-        EventTarget.prototype.addEventListener = function(type, listener, options) {
-            if (blockedEvents.includes(type)) {
-                return;
-            }
-            return origAddEventListener.call(this, type, listener, options);
-        };
+        for (let i = 0; i < docEvents.length; i++) {
+            window.addEventListener(docEvents[i], stopTrusted, true);
+            document.addEventListener(docEvents[i], stopTrusted, true);
+        }
 
-        window.onblur = null;
-        document.onvisibilitychange = null;
+        const winEvents = ['pagehide', 'freeze'];
+        for (let i = 0; i < winEvents.length; i++) {
+            window.addEventListener(winEvents[i], stopTrusted, true);
+        }
+
+        window.addEventListener('blur', stopTrustedTopLevel, true);
+        window.addEventListener('mouseleave', stopTrustedTopLevel, true);
+        window.addEventListener('mouseout', stopTrustedTopLevel, true);
+        document.addEventListener('mouseleave', stopTrustedTopLevel, true);
     })();
     """
 
-    private static let enhancedBypassScript = """
+    /// Stealth prototype masking: keeps Fullscreen API & addEventListener 100% native,
+    /// adds ZERO own properties to `document`, and uses Proxy wrappers so both
+    /// Function.prototype.toString checks and illegal-invocation TypeError checks pass natively.
+    private static let stealthPrototypeScript = """
     (function() {
+        'use strict';
+        const nativeStrings = new WeakMap();
+        const origToString = Function.prototype.toString;
+        const origToStringText = origToString.call(origToString);
+
+        const proxiedToString = new Proxy(origToString, {
+            apply(target, thisArg, args) {
+                if (typeof thisArg === 'function' && nativeStrings.has(thisArg)) {
+                    return nativeStrings.get(thisArg);
+                }
+                return Reflect.apply(target, thisArg, args);
+            }
+        });
+        nativeStrings.set(proxiedToString, origToStringText);
+
         try {
-            Document.prototype.hasFocus = function() { return true; };
-            document.hasFocus = function() { return true; };
+            Object.defineProperty(Function.prototype, 'toString', {
+                value: proxiedToString,
+                writable: true,
+                enumerable: false,
+                configurable: true
+            });
         } catch (e) {}
 
-        const docBlockedEvents = ['mouseleave', 'mouseout', 'copy', 'cut', 'selectstart', 'contextmenu'];
-        const prevAddEventListener = EventTarget.prototype.addEventListener;
-        EventTarget.prototype.addEventListener = function(type, listener, options) {
-            if (docBlockedEvents.includes(type) &&
-                (this === window || this === document || this === document.documentElement || this === document.body)) {
-                return;
-            }
-            return prevAddEventListener.call(this, type, listener, options);
+        const patchProtoGetter = function(proto, prop, returnValue) {
+            try {
+                const desc = Object.getOwnPropertyDescriptor(proto, prop);
+                if (!desc || typeof desc.get !== 'function' || !desc.configurable) {
+                    return;
+                }
+                const origGet = desc.get;
+                const origGetText = origToString.call(origGet);
+                const proxiedGet = new Proxy(origGet, {
+                    apply(target, thisArg, args) {
+                        Reflect.apply(target, thisArg, args);
+                        return returnValue;
+                    }
+                });
+                nativeStrings.set(proxiedGet, origGetText);
+                Object.defineProperty(proto, prop, {
+                    get: proxiedGet,
+                    set: desc.set,
+                    enumerable: desc.enumerable,
+                    configurable: desc.configurable
+                });
+            } catch (e) {}
         };
 
-        const unlockSelectionAndClipboard = () => {
+        const patchProtoMethod = function(proto, prop, returnValue) {
             try {
-                document.oncopy = null;
-                document.oncut = null;
-                document.onpaste = null;
-                document.onselectstart = null;
-                document.oncontextmenu = null;
-                if (document.body) {
-                    document.body.oncopy = null;
-                    document.body.oncut = null;
-                    document.body.onpaste = null;
-                    document.body.onselectstart = null;
-                    document.body.oncontextmenu = null;
+                const desc = Object.getOwnPropertyDescriptor(proto, prop);
+                if (!desc || typeof desc.value !== 'function' || !desc.configurable) {
+                    return;
                 }
-                if (!document.getElementById('__bypass_unlock_select_style')) {
-                    const style = document.createElement('style');
-                    style.id = '__bypass_unlock_select_style';
-                    style.textContent = '* { -webkit-user-select: auto !important; user-select: auto !important; -webkit-touch-callout: default !important; }';
-                    (document.head || document.documentElement).appendChild(style);
-                }
+                const origFn = desc.value;
+                const origFnText = origToString.call(origFn);
+                const proxiedFn = new Proxy(origFn, {
+                    apply(target, thisArg, args) {
+                        Reflect.apply(target, thisArg, args);
+                        return returnValue;
+                    }
+                });
+                nativeStrings.set(proxiedFn, origFnText);
+                Object.defineProperty(proto, prop, {
+                    value: proxiedFn,
+                    writable: desc.writable,
+                    enumerable: desc.enumerable,
+                    configurable: desc.configurable
+                });
+            } catch (e) {}
+        };
+
+        patchProtoGetter(Document.prototype, 'hidden', false);
+        patchProtoGetter(Document.prototype, 'visibilityState', 'visible');
+        patchProtoGetter(Document.prototype, 'webkitHidden', false);
+        patchProtoGetter(Document.prototype, 'webkitVisibilityState', 'visible');
+        patchProtoMethod(Document.prototype, 'hasFocus', true);
+    })();
+    """
+
+    /// Unlocks text selection and copy/contextmenu without patching addEventListener or adding tagged DOM IDs.
+    private static let copyUnlockScript = """
+    (function() {
+        'use strict';
+        const stopTrusted = function(e) {
+            if (e && e.isTrusted) {
+                e.stopImmediatePropagation();
+            }
+        };
+        const unlockEvents = ['copy', 'cut', 'selectstart', 'contextmenu'];
+        for (let i = 0; i < unlockEvents.length; i++) {
+            window.addEventListener(unlockEvents[i], stopTrusted, true);
+        }
+
+        let styleApplied = false;
+        const applySelectionStyle = function() {
+            if (styleApplied) { return; }
+            try {
+                const host = document.head || document.documentElement;
+                if (!host) { return; }
+                const style = document.createElement('style');
+                style.textContent = 'body, body * { -webkit-user-select: auto !important; user-select: auto !important; -webkit-touch-callout: default !important; }';
+                host.appendChild(style);
+                styleApplied = true;
             } catch (e) {}
         };
 
         if (document.readyState === 'loading') {
-            prevAddEventListener.call(document, 'DOMContentLoaded', unlockSelectionAndClipboard, { once: true });
+            document.addEventListener('DOMContentLoaded', applySelectionStyle, { once: true });
         } else {
-            unlockSelectionAndClipboard();
+            applySelectionStyle();
         }
     })();
     """
 
-    private static func installUserScripts(on controller: WKUserContentController, enhanced: Bool) {
+    private static func installUserScripts(
+        on controller: WKUserContentController,
+        mode: BypassProtectionMode,
+        unlockCopy: Bool
+    ) {
         controller.removeAllUserScripts()
+        guard mode != .off else { return }
+
         controller.addUserScript(
             WKUserScript(
-                source: bypassScript,
+                source: eventsOnlyScript,
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: false
             )
         )
-        if enhanced {
+
+        if mode == .stealth {
             controller.addUserScript(
                 WKUserScript(
-                    source: enhancedBypassScript,
+                    source: stealthPrototypeScript,
+                    injectionTime: .atDocumentStart,
+                    forMainFrameOnly: false
+                )
+            )
+        }
+
+        if unlockCopy {
+            controller.addUserScript(
+                WKUserScript(
+                    source: copyUnlockScript,
                     injectionTime: .atDocumentStart,
                     forMainFrameOnly: false
                 )
@@ -117,8 +213,13 @@ struct BypassWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let userContentController = WKUserContentController()
-        Self.installUserScripts(on: userContentController, enhanced: enhancedAntiCheat)
-        context.coordinator.appliedEnhancedAntiCheat = enhancedAntiCheat
+        Self.installUserScripts(
+            on: userContentController,
+            mode: bypassMode,
+            unlockCopy: unlockCopySelection
+        )
+        context.coordinator.appliedBypassMode = bypassMode
+        context.coordinator.appliedUnlockCopy = unlockCopySelection
 
         let config = WKWebViewConfiguration()
         config.userContentController = userContentController
@@ -156,11 +257,14 @@ struct BypassWebView: UIViewRepresentable {
         if abs(uiView.pageZoom - desiredZoom) > 0.005 {
             uiView.pageZoom = desiredZoom
         }
-        if context.coordinator.appliedEnhancedAntiCheat != enhancedAntiCheat {
-            context.coordinator.appliedEnhancedAntiCheat = enhancedAntiCheat
+        if context.coordinator.appliedBypassMode != bypassMode ||
+            context.coordinator.appliedUnlockCopy != unlockCopySelection {
+            context.coordinator.appliedBypassMode = bypassMode
+            context.coordinator.appliedUnlockCopy = unlockCopySelection
             Self.installUserScripts(
                 on: uiView.configuration.userContentController,
-                enhanced: enhancedAntiCheat
+                mode: bypassMode,
+                unlockCopy: unlockCopySelection
             )
         }
     }
@@ -169,7 +273,8 @@ struct BypassWebView: UIViewRepresentable {
         private let viewModel: WebViewModel
         private weak var observedWebView: WKWebView?
         private var observations: [NSKeyValueObservation] = []
-        var appliedEnhancedAntiCheat = true
+        var appliedBypassMode: BypassProtectionMode = .stealth
+        var appliedUnlockCopy = true
 
         init(viewModel: WebViewModel) {
             self.viewModel = viewModel

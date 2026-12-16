@@ -48,7 +48,8 @@ struct ContentView: View {
                     viewModel: viewModel,
                     initialURL: initialSiteURL,
                     pageZoomPercent: aiSettings.pageZoomPercent,
-                    enhancedAntiCheat: aiSettings.enhancedAntiCheat
+                    bypassMode: aiSettings.bypassMode,
+                    unlockCopySelection: aiSettings.unlockCopySelection
                 )
 
                 FloatingAIOverlay(

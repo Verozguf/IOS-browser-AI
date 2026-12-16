@@ -635,13 +635,30 @@ struct SettingsSheetView: View {
                     .font(.system(size: 14, weight: .medium))
             }
 
-            Toggle(isOn: $aiSettings.enhancedAntiCheat) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Label("Посилений обхід (Anti-Cheat v2)", systemImage: "shield.lefthalf.filled")
-                        .font(.system(size: 14, weight: .medium))
-                    Text("hasFocus, блокування mouseleave, розблокування копіювання і виділення тексту.")
-                        .font(.system(size: 11.5))
-                        .foregroundColor(.secondary)
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Обхід перевірок сайту", systemImage: "shield.lefthalf.filled")
+                    .font(.system(size: 14, weight: .medium))
+                Picker("Обхід перевірок сайту", selection: $aiSettings.bypassMode) {
+                    ForEach(BypassProtectionMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Text(aiSettings.bypassMode.description)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.vertical, 2)
+
+            if aiSettings.bypassMode != .off {
+                Toggle(isOn: $aiSettings.unlockCopySelection) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Розблокувати копіювання і виділення")
+                            .font(.system(size: 13.5, weight: .medium))
+                        Text("Дозволяє виділяти й копіювати текст, якщо сайт це блокує. Після зміни режиму оновіть сторінку.")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(.secondary)
+                    }
                 }
             }
 

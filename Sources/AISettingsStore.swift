@@ -43,8 +43,12 @@ final class AISettingsStore: ObservableObject {
         }
     }
 
-    @Published var enhancedAntiCheat: Bool {
-        didSet { defaults.set(enhancedAntiCheat, forKey: Keys.enhancedAntiCheat) }
+    @Published var bypassMode: BypassProtectionMode {
+        didSet { defaults.set(bypassMode.rawValue, forKey: Keys.bypassMode) }
+    }
+
+    @Published var unlockCopySelection: Bool {
+        didSet { defaults.set(unlockCopySelection, forKey: Keys.unlockCopySelection) }
     }
 
     @Published var stealthShakeEnabled: Bool {
@@ -76,7 +80,8 @@ final class AISettingsStore: ObservableObject {
         static let customPrompt = "ai_custom_prompt"
         static let cardOpacity = "ai_card_opacity"
         static let keepScreenAwake = "app_keep_screen_awake"
-        static let enhancedAntiCheat = "browser_enhanced_anticheat"
+        static let bypassMode = "browser_bypass_mode"
+        static let unlockCopySelection = "browser_unlock_copy_selection"
         static let stealthShakeEnabled = "app_stealth_shake"
         static let stealthHideAIButton = "app_stealth_hide_ai_button"
         static let pageZoomPercent = "browser_page_zoom"
@@ -131,8 +136,12 @@ final class AISettingsStore: ObservableObject {
             ? defaults.bool(forKey: Keys.keepScreenAwake)
             : true
 
-        self.enhancedAntiCheat = defaults.object(forKey: Keys.enhancedAntiCheat) != nil
-            ? defaults.bool(forKey: Keys.enhancedAntiCheat)
+        let savedBypassMode = defaults.string(forKey: Keys.bypassMode)
+            .flatMap(BypassProtectionMode.init(rawValue:)) ?? .stealth
+        self.bypassMode = savedBypassMode
+
+        self.unlockCopySelection = defaults.object(forKey: Keys.unlockCopySelection) != nil
+            ? defaults.bool(forKey: Keys.unlockCopySelection)
             : true
 
         self.stealthShakeEnabled = defaults.object(forKey: Keys.stealthShakeEnabled) != nil

@@ -564,3 +564,30 @@ struct AIFollowUpContext {
     let previousAnswer: String
     let userQuestion: String
 }
+
+enum BypassProtectionMode: String, CaseIterable, Identifiable {
+    case stealth
+    case eventsOnly
+    case off
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .stealth: return "Стелс"
+        case .eventsOnly: return "Тихий"
+        case .off: return "Вимк."
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .stealth:
+            return "Невидимий обхід для «На Урок» і «Всеосвіти»: не підробляє Fullscreen і addEventListener, маскує геттери під [native code], блокує лише реальний вихід із додатка."
+        case .eventsOnly:
+            return "Максимальна непомітність: взагалі не змінює JS-прототипи, лише тихо глушить реальні події згортання/втрати фокусу."
+        case .off:
+            return "Повністю чистий браузер без JS-ін'єкцій. Вбудований ШІ все одно працює поверх тесту без виходу зі сторінки."
+        }
+    }
+}
