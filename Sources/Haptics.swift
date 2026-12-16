@@ -9,22 +9,27 @@ enum Haptics {
 
     static func light() {
         lightGenerator.impactOccurred()
+        lightGenerator.prepare()
     }
 
     static func medium() {
         mediumGenerator.impactOccurred()
+        mediumGenerator.prepare()
     }
 
     static func selection() {
         selectionGenerator.selectionChanged()
+        selectionGenerator.prepare()
     }
 
     static func success() {
         notificationGenerator.notificationOccurred(.success)
+        notificationGenerator.prepare()
     }
 
     static func error() {
         notificationGenerator.notificationOccurred(.error)
+        notificationGenerator.prepare()
     }
 }
 

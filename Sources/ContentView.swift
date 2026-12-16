@@ -94,6 +94,7 @@ struct ContentView: View {
                         .zIndex(isActive ? 1 : 0)
                     }
                 }
+                .animation(.easeOut(duration: lowPower ? 0.10 : 0.15), value: viewModel.activeTabID)
 
                 FloatingAIOverlay(
                     isLoading: viewModel.isLoadingAI,
@@ -551,6 +552,7 @@ private struct ClipboardSuggestionBanner: View {
             Capsule()
                 .stroke(accentColor.opacity(0.32), lineWidth: 1)
         )
+        .compositingGroup()
         .shadow(
             color: Color.black.opacity(isLowPowerMode ? 0.12 : 0.16),
             radius: isLowPowerMode ? 5 : 12,
@@ -577,6 +579,7 @@ private struct TopBrowserBar: View {
 
     @FocusState private var isAddressFieldFocused: Bool
     @Namespace private var siteNamespace
+    @Namespace private var tabNamespace
 
     private var activeBookmark: BookmarkSite? {
         viewModel.activeBookmark(in: bookmarks)
@@ -833,17 +836,30 @@ private struct TopBrowserBar: View {
         .padding(.trailing, viewModel.tabs.count > 1 ? 5 : 9)
         .frame(height: 27)
         .background(
-            isSelected
-                ? Color(uiColor: .systemBackground)
-                : Color(uiColor: .secondarySystemFill)
-        )
-        .clipShape(Capsule())
-        .overlay(
-            Capsule()
-                .stroke(
-                    isSelected ? Color.accentColor.opacity(0.48) : Color.primary.opacity(0.05),
-                    lineWidth: isSelected ? 1.1 : 0.5
-                )
+            ZStack {
+                if isSelected {
+                    Capsule()
+                        .fill(Color(uiColor: .systemBackground))
+                        .overlay(
+                            Capsule()
+                                .stroke(Color.accentColor.opacity(0.52), lineWidth: 1.1)
+                        )
+                        .shadow(
+                            color: Color.accentColor.opacity(isLowPowerMode ? 0.08 : 0.16),
+                            radius: isLowPowerMode ? 2 : 4,
+                            x: 0,
+                            y: 1
+                        )
+                        .matchedGeometryEffect(id: "activeTabPill", in: tabNamespace)
+                } else {
+                    Capsule()
+                        .fill(Color(uiColor: .secondarySystemFill))
+                        .overlay(
+                            Capsule()
+                                .stroke(Color.primary.opacity(0.05), lineWidth: 0.5)
+                        )
+                }
+            }
         )
     }
 
@@ -957,7 +973,7 @@ private struct TopBrowserBar: View {
             .padding(3)
             .background(Color(uiColor: .secondarySystemFill))
             .clipShape(Capsule())
-            .animation(.spring(response: 0.30, dampingFraction: 0.80), value: activeBookmark?.id)
+            .animation(isLowPowerMode ? .easeOut(duration: 0.16) : .spring(response: 0.30, dampingFraction: 0.80), value: activeBookmark?.id)
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -967,7 +983,7 @@ private struct TopBrowserBar: View {
                 }
                 .padding(.vertical, 1)
             }
-            .animation(.spring(response: 0.30, dampingFraction: 0.80), value: activeBookmark?.id)
+            .animation(isLowPowerMode ? .easeOut(duration: 0.16) : .spring(response: 0.30, dampingFraction: 0.80), value: activeBookmark?.id)
         }
     }
 
@@ -994,7 +1010,12 @@ private struct TopBrowserBar: View {
                     if isSelected {
                         Capsule()
                             .fill(site.accentColor)
-                            .shadow(color: site.accentColor.opacity(0.32), radius: 5, x: 0, y: 2)
+                            .shadow(
+                                color: site.accentColor.opacity(isLowPowerMode ? 0.18 : 0.32),
+                                radius: isLowPowerMode ? 2 : 5,
+                                x: 0,
+                                y: isLowPowerMode ? 1 : 2
+                            )
                             .matchedGeometryEffect(id: "activeSitePill", in: siteNamespace)
                     } else if !fillWidth {
                         Capsule()
@@ -1312,7 +1333,10 @@ private struct BottomActionBar: View {
                     .frame(width: isSelected ? 12 : 4, height: 3.5)
             }
         }
-        .animation(.spring(response: 0.28, dampingFraction: 0.80), value: activeProvider)
+        .animation(
+            isLowPowerMode ? .easeOut(duration: 0.15) : .spring(response: 0.28, dampingFraction: 0.80),
+            value: activeProvider
+        )
     }
 
     private var aiTriggerButton: some View {
@@ -1377,6 +1401,7 @@ private struct BottomActionBar: View {
                         lineWidth: 0.9
                     )
             )
+            .compositingGroup()
             .background(
                 Group {
                     if viewModel.isLoadingAI {

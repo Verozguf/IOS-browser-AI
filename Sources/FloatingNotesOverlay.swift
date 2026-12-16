@@ -150,9 +150,10 @@ struct FloatingNotesOverlay: View {
             Capsule()
                 .stroke(Color.orange.opacity(0.35), lineWidth: 1)
         )
+        .compositingGroup()
         .shadow(
-            color: Color.black.opacity(isLowPowerMode ? 0.12 : 0.18),
-            radius: isLowPowerMode ? 5 : 10,
+            color: Color.black.opacity(isLowPowerMode ? 0.12 : (isDragging ? 0.24 : 0.16)),
+            radius: isLowPowerMode ? 5 : (isDragging ? 14 : 9),
             x: 0,
             y: isLowPowerMode ? 2 : 4
         )
@@ -166,9 +167,10 @@ struct FloatingNotesOverlay: View {
             // Draggable Header
             VStack(spacing: 4) {
                 Capsule()
-                    .fill(Color.secondary.opacity(0.38))
-                    .frame(width: 30, height: 3.5)
+                    .fill(isDragging ? Color.orange.opacity(0.85) : Color.secondary.opacity(0.38))
+                    .frame(width: isDragging ? 36 : 30, height: 3.5)
                     .padding(.top, 5)
+                    .animation(.easeOut(duration: 0.16), value: isDragging)
 
                 HStack(spacing: 6) {
                     HStack(spacing: 4) {
@@ -216,6 +218,7 @@ struct FloatingNotesOverlay: View {
                                 }
                             }
                         }
+                        .animation(.easeOut(duration: 0.16), value: confirmClear)
 
                         headerButton(
                             systemName: didCopy ? "checkmark" : "doc.on.doc",
@@ -276,13 +279,14 @@ struct FloatingNotesOverlay: View {
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color.orange.opacity(0.32), lineWidth: 1)
+                .stroke(Color.orange.opacity(isDragging ? 0.55 : 0.32), lineWidth: 1)
         )
+        .compositingGroup()
         .shadow(
-            color: Color.black.opacity(isLowPowerMode ? 0.14 : 0.18),
-            radius: isLowPowerMode ? 6 : 13,
+            color: Color.black.opacity(isLowPowerMode ? 0.14 : (isDragging ? 0.24 : 0.16)),
+            radius: isLowPowerMode ? 6 : (isDragging ? 16 : 12),
             x: 0,
-            y: isLowPowerMode ? 3 : 6
+            y: isLowPowerMode ? 3 : (isDragging ? 8 : 5)
         )
     }
 

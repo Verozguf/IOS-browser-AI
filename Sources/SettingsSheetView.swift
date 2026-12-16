@@ -316,6 +316,7 @@ struct SettingsSheetView: View {
                                 .transition(.scale.combined(with: .opacity))
                         }
                     }
+                    .animation(.easeOut(duration: 0.16), value: currentModel)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.98))

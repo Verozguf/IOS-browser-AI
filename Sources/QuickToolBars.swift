@@ -37,9 +37,11 @@ struct QuickAskBar: View {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 22))
                     .foregroundColor(canSend ? provider.accentColor : .secondary.opacity(0.38))
+                    .scaleEffect(canSend ? 1.0 : 0.90)
             }
             .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.88))
             .disabled(!canSend)
+            .animation(.easeOut(duration: 0.16), value: canSend)
             .accessibilityLabel("Надіслати запитання")
 
             Button(action: {
@@ -62,6 +64,7 @@ struct QuickAskBar: View {
             Capsule()
                 .stroke(provider.accentColor.opacity(0.36), lineWidth: 1)
         )
+        .compositingGroup()
         .shadow(
             color: Color.black.opacity(isLowPowerMode ? 0.12 : 0.18),
             radius: isLowPowerMode ? 5 : 12,
@@ -95,7 +98,7 @@ struct FindInPageBar: View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(.secondary)
+                .foregroundColor(hasQuery ? .accentColor : .secondary)
                 .padding(.leading, 4)
 
             TextField("Знайти на сторінці...", text: $query)
@@ -121,6 +124,7 @@ struct FindInPageBar: View {
                     .padding(.vertical, 2)
                     .background(Color(uiColor: .secondarySystemFill))
                     .clipShape(Capsule())
+                    .transition(.scale(scale: 0.82).combined(with: .opacity))
             }
 
             Button(action: onFindPrev) {
@@ -158,6 +162,7 @@ struct FindInPageBar: View {
             .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.86))
             .accessibilityLabel("Закрити пошук")
         }
+        .animation(.easeOut(duration: 0.16), value: hasQuery)
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
         .background(AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .regular))
@@ -166,6 +171,7 @@ struct FindInPageBar: View {
             Capsule()
                 .stroke(Color.primary.opacity(0.10), lineWidth: 0.8)
         )
+        .compositingGroup()
         .shadow(
             color: Color.black.opacity(isLowPowerMode ? 0.12 : 0.16),
             radius: isLowPowerMode ? 5 : 10,

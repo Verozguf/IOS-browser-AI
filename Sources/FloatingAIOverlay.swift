@@ -341,6 +341,9 @@ struct FloatingAIOverlay: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(.primary)
                 .lineLimit(1)
+                .id(loadingStatusText)
+                .transition(.opacity)
+                .animation(.easeOut(duration: 0.16), value: loadingStatusText)
 
             Text(loadingModelBadge)
                 .font(.system(size: 11, weight: .medium))
@@ -364,6 +367,7 @@ struct FloatingAIOverlay: View {
             Capsule()
                 .stroke(glassBorderGradient, lineWidth: 1)
         )
+        .compositingGroup()
         .shadow(
             color: loadingProvider.accentColor.opacity(isLowPowerMode ? 0.14 : 0.22),
             radius: isLowPowerMode ? 5 : 12,
@@ -436,6 +440,7 @@ struct FloatingAIOverlay: View {
             Capsule()
                 .stroke(glassBorderGradient, lineWidth: 1)
         )
+        .compositingGroup()
         .shadow(
             color: Color.black.opacity(isLowPowerMode ? 0.12 : (isDragging ? 0.22 : 0.15)),
             radius: isLowPowerMode ? 5 : (isDragging ? 14 : 9),
@@ -755,6 +760,7 @@ struct FloatingAIOverlay: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(glassBorderGradient, lineWidth: isResizing ? 1.5 : 1)
         )
+        .compositingGroup()
         .shadow(
             color: Color.black.opacity(isLowPowerMode ? 0.14 : (isDragging ? 0.24 : 0.16)),
             radius: isLowPowerMode ? 6 : (isDragging ? 18 : 13),
