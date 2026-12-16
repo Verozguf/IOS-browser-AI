@@ -8,12 +8,30 @@ struct ContentView: View {
 
     @Environment(\.scenePhase) private var scenePhase
 
-    @State private var showSettings = false
+    private enum ActiveSheet: Identifiable {
+        case settings
+        case photoLibrary
+
+        var id: Int {
+            switch self {
+            case .settings: return 1
+            case .photoLibrary: return 2
+            }
+        }
+    }
+
+    @State private var activeSheet: ActiveSheet?
+    @State private var showCameraPicker = false
     @State private var isTopBarCollapsed = false
     @State private var isTabStripExpanded = false
     @State private var isEditingURL = false
     @State private var urlInput = ""
     @State private var isCroppingRegion = false
+    @State private var showQuickAsk = false
+    @State private var quickAskText = ""
+    @State private var showFindInPage = false
+    @State private var findQuery = ""
+    @State private var showNotes = false
     @State private var isStealthActive = false
     @State private var lastShakeAt: TimeInterval = 0
 
@@ -28,9 +46,17 @@ struct ContentView: View {
                     bookmarks: aiSettings.bookmarks,
                     isLowPowerMode: lowPower,
                     isStealthActive: isStealthActive,
+                    desktopModeEnabled: aiSettings.desktopModeEnabled,
                     isEditingURL: $isEditingURL,
                     isTabStripExpanded: $isTabStripExpanded,
                     urlInput: $urlInput,
+                    onToggleDesktopMode: {
+                        Haptics.selection()
+                        aiSettings.desktopModeEnabled.toggle()
+                    },
+                    onOpenFindInPage: {
+                        openFindInPage()
+                    },
                     onCollapse: {
                         withAnimation(powerMonitor.uiSpring) {
                             isEditingURL = false
@@ -58,7 +84,9 @@ struct ContentView: View {
                             initialURL: tab.initialURL,
                             pageZoomPercent: aiSettings.pageZoomPercent,
                             bypassMode: aiSettings.bypassMode,
-                            unlockCopySelection: aiSettings.unlockCopySelection
+                            unlockCopySelection: aiSettings.unlockCopySelection,
+                            adBlockEnabled: aiSettings.adBlockEnabled,
+                            desktopModeEnabled: aiSettings.desktopModeEnabled
                         )
                         .opacity(isActive ? 1 : 0)
                         .allowsHitTesting(isActive)
@@ -101,6 +129,24 @@ struct ContentView: View {
                 .opacity(isStealthActive ? 0 : 1)
                 .allowsHitTesting(!isStealthActive)
 
+                if showNotes {
+                    FloatingNotesOverlay(
+                        notes: $aiSettings.cheatSheetNotes,
+                        cardOpacity: aiSettings.cardOpacity,
+                        isLowPowerMode: lowPower,
+                        latestAIAnswer: viewModel.currentEntry?.isError == false ? viewModel.currentEntry?.text : nil,
+                        onCopied: { viewModel.ignoreCurrentClipboard() },
+                        onClose: {
+                            withAnimation(powerMonitor.uiSpring) {
+                                showNotes = false
+                            }
+                        }
+                    )
+                    .opacity(isStealthActive ? 0 : 1)
+                    .allowsHitTesting(!isStealthActive)
+                    .transition(.scale(scale: 0.94).combined(with: .opacity))
+                }
+
                 if isCroppingRegion && !isStealthActive {
                     CropSelectionOverlay(
                         provider: aiSettings.selectedProvider,
@@ -123,7 +169,50 @@ struct ContentView: View {
                     .transition(.opacity)
                 }
 
-                if !isStealthActive && !isCroppingRegion, let suggestion = viewModel.clipboardSuggestion {
+                if showFindInPage {
+                    FindInPageBar(
+                        query: $findQuery,
+                        matchCount: viewModel.findMatchCount,
+                        isLowPowerMode: lowPower,
+                        onQueryChange: { newValue in
+                            viewModel.findInPage(query: newValue, backwards: false, jumpToMatch: true)
+                        },
+                        onFindPrev: {
+                            Haptics.light()
+                            viewModel.findInPage(query: findQuery, backwards: true, jumpToMatch: true)
+                        },
+                        onFindNext: {
+                            Haptics.light()
+                            viewModel.findInPage(query: findQuery, backwards: false, jumpToMatch: true)
+                        },
+                        onClose: {
+                            closeFindInPage()
+                        }
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                } else if showQuickAsk && !isStealthActive {
+                    QuickAskBar(
+                        provider: aiSettings.selectedProvider,
+                        modelBadge: aiSettings.activeRequestConfig.badgeText,
+                        isLowPowerMode: lowPower,
+                        question: $quickAskText,
+                        onSubmit: {
+                            submitQuickAsk()
+                        },
+                        onClose: {
+                            withAnimation(powerMonitor.snappySpring) {
+                                showQuickAsk = false
+                            }
+                        }
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                } else if !isStealthActive && !isCroppingRegion, let suggestion = viewModel.clipboardSuggestion {
                     ClipboardSuggestionBanner(
                         suggestion: suggestion,
                         accentColor: aiSettings.selectedProvider.accentColor,
@@ -146,14 +235,24 @@ struct ContentView: View {
                 }
             }
             .animation(powerMonitor.uiSpring, value: viewModel.clipboardSuggestion)
+            .animation(powerMonitor.snappySpring, value: showQuickAsk)
+            .animation(powerMonitor.snappySpring, value: showFindInPage)
+            .animation(powerMonitor.uiSpring, value: showNotes)
             .animation(.easeInOut(duration: 0.18), value: isCroppingRegion)
             .animation(.easeInOut(duration: 0.16), value: isStealthActive)
+            .fullScreenCover(isPresented: $showCameraPicker) {
+                CameraImagePicker { image in
+                    triggerExternalPhotoAnalysis(image)
+                }
+                .ignoresSafeArea()
+            }
 
             BottomActionBar(
                 viewModel: viewModel,
                 aiSettings: aiSettings,
                 isTopBarCollapsed: isTopBarCollapsed,
                 isStealthActive: isStealthActive,
+                isNotesVisible: showNotes,
                 isLowPowerMode: lowPower,
                 onExpandTopBar: {
                     withAnimation(powerMonitor.uiSpring) {
@@ -164,10 +263,42 @@ struct ContentView: View {
                 onStartCrop: {
                     Haptics.light()
                     isEditingURL = false
+                    showQuickAsk = false
+                    closeFindInPage()
                     viewModel.dismissAnswer()
                     withAnimation(.easeInOut(duration: 0.18)) {
                         isCroppingRegion = true
                     }
+                },
+                onOpenQuickAsk: {
+                    Haptics.light()
+                    isEditingURL = false
+                    isCroppingRegion = false
+                    closeFindInPage()
+                    withAnimation(powerMonitor.snappySpring) {
+                        showQuickAsk = true
+                    }
+                },
+                onOpenCamera: {
+                    Haptics.light()
+                    isEditingURL = false
+                    isCroppingRegion = false
+                    showCameraPicker = true
+                },
+                onOpenPhotoLibrary: {
+                    Haptics.light()
+                    isEditingURL = false
+                    isCroppingRegion = false
+                    activeSheet = .photoLibrary
+                },
+                onToggleNotes: {
+                    Haptics.light()
+                    withAnimation(powerMonitor.uiSpring) {
+                        showNotes.toggle()
+                    }
+                },
+                onOpenFindInPage: {
+                    openFindInPage()
                 },
                 onShowLastAnswer: {
                     if !viewModel.answerHistory.isEmpty {
@@ -180,19 +311,26 @@ struct ContentView: View {
                 },
                 onOpenSettings: {
                     Haptics.light()
-                    showSettings = true
+                    activeSheet = .settings
                 }
             )
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-        .sheet(isPresented: $showSettings) {
-            SettingsSheetView(
-                aiSettings: aiSettings,
-                onClearCache: { completion in
-                    viewModel.clearWebsiteData(completion: completion)
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .settings:
+                SettingsSheetView(
+                    aiSettings: aiSettings,
+                    onClearCache: { completion in
+                        viewModel.clearWebsiteData(completion: completion)
+                    }
+                )
+            case .photoLibrary:
+                PhotoLibraryPicker { image in
+                    triggerExternalPhotoAnalysis(image)
                 }
-            )
+            }
         }
         .onAppear {
             aiSettings.applyIdleTimerSetting()
@@ -201,6 +339,12 @@ struct ContentView: View {
         .onChange(of: viewModel.activeTabID) { _ in
             isEditingURL = false
             isCroppingRegion = false
+            if showFindInPage {
+                viewModel.clearFindInPage()
+                if !findQuery.isEmpty {
+                    viewModel.findInPage(query: findQuery, backwards: false, jumpToMatch: true)
+                }
+            }
         }
         .onChange(of: viewModel.tabs.count) { count in
             if count > 1 && !isTabStripExpanded {
@@ -246,7 +390,9 @@ struct ContentView: View {
 
     private func enterStealthMode() {
         isCroppingRegion = false
-        showSettings = false
+        showQuickAsk = false
+        activeSheet = nil
+        showCameraPicker = false
         viewModel.dismissClipboardSuggestion()
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         withAnimation(.easeInOut(duration: 0.15)) {
@@ -262,10 +408,51 @@ struct ContentView: View {
         Haptics.selection()
     }
 
+    private func openFindInPage() {
+        Haptics.light()
+        isEditingURL = false
+        showQuickAsk = false
+        isCroppingRegion = false
+        withAnimation(powerMonitor.snappySpring) {
+            showFindInPage = true
+        }
+    }
+
+    private func closeFindInPage() {
+        if showFindInPage {
+            withAnimation(powerMonitor.snappySpring) {
+                showFindInPage = false
+            }
+        }
+        findQuery = ""
+        viewModel.clearFindInPage()
+    }
+
+    private func submitQuickAsk() {
+        let trimmed = quickAskText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        Haptics.medium()
+        quickAskText = ""
+        withAnimation(powerMonitor.snappySpring) {
+            showQuickAsk = false
+        }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        viewModel.askDirectQuestion(trimmed, configs: aiSettings.requestQueue(detailed: false))
+    }
+
+    private func triggerExternalPhotoAnalysis(_ image: UIImage) {
+        Haptics.medium()
+        isEditingURL = false
+        isCroppingRegion = false
+        showQuickAsk = false
+        viewModel.analyzeExternalImage(image, configs: aiSettings.requestQueue(detailed: false))
+    }
+
     private func triggerAIAnalysis() {
         Haptics.medium()
         isEditingURL = false
         isCroppingRegion = false
+        showQuickAsk = false
         viewModel.analyzeScreen(configs: aiSettings.requestQueue(detailed: false))
     }
 
@@ -366,9 +553,12 @@ private struct TopBrowserBar: View {
     let bookmarks: [BookmarkSite]
     let isLowPowerMode: Bool
     let isStealthActive: Bool
+    let desktopModeEnabled: Bool
     @Binding var isEditingURL: Bool
     @Binding var isTabStripExpanded: Bool
     @Binding var urlInput: String
+    let onToggleDesktopMode: () -> Void
+    let onOpenFindInPage: () -> Void
     let onCollapse: () -> Void
 
     @FocusState private var isAddressFieldFocused: Bool
@@ -474,12 +664,25 @@ private struct TopBrowserBar: View {
         }
         .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.88))
         .contextMenu {
+            Button(action: onOpenFindInPage) {
+                Label("Знайти на сторінці", systemImage: "magnifyingglass")
+            }
+
+            Button(action: onToggleDesktopMode) {
+                Label(
+                    desktopModeEnabled ? "Мобільна версія сайту" : "Версія сайту для ПК",
+                    systemImage: desktopModeEnabled ? "iphone" : "desktopcomputer"
+                )
+            }
+
+            Divider()
+
             if viewModel.canAddTab {
                 Button(action: {
                     Haptics.selection()
                     viewModel.addTab(url: URL(string: "https://www.google.com"), title: "Google")
                 }) {
-                    Label("Нова вкладка (Google)", systemImage: "magnifyingglass")
+                    Label("Нова вкладка (Google)", systemImage: "plus.rectangle.on.rectangle")
                 }
 
                 if !isStealthActive {
@@ -670,6 +873,16 @@ private struct TopBrowserBar: View {
                 }
                 .buttonStyle(.plain)
 
+                if desktopModeEnabled {
+                    Button(action: onToggleDesktopMode) {
+                        Image(systemName: "desktopcomputer")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Режим для ПК увімкнено")
+                }
+
                 Button(action: {
                     Haptics.light()
                     viewModel.reloadOrStop()
@@ -694,6 +907,29 @@ private struct TopBrowserBar: View {
                     lineWidth: isEditingURL ? 1.2 : 0.5
                 )
         )
+        .contextMenu {
+            Button(action: onOpenFindInPage) {
+                Label("Знайти на сторінці", systemImage: "magnifyingglass")
+            }
+
+            Button(action: onToggleDesktopMode) {
+                Label(
+                    desktopModeEnabled ? "Мобільна версія сайту" : "Версія сайту для ПК",
+                    systemImage: desktopModeEnabled ? "iphone" : "desktopcomputer"
+                )
+            }
+
+            if let urlString = viewModel.currentURL?.absoluteString, !urlString.isEmpty {
+                Divider()
+                Button(action: {
+                    UIPasteboard.general.string = urlString
+                    viewModel.ignoreCurrentClipboard()
+                    Haptics.success()
+                }) {
+                    Label("Копіювати посилання", systemImage: "doc.on.doc")
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -810,10 +1046,16 @@ private struct BottomActionBar: View {
     @ObservedObject var aiSettings: AISettingsStore
     let isTopBarCollapsed: Bool
     let isStealthActive: Bool
+    let isNotesVisible: Bool
     let isLowPowerMode: Bool
     let onExpandTopBar: () -> Void
     let onAnalyze: () -> Void
     let onStartCrop: () -> Void
+    let onOpenQuickAsk: () -> Void
+    let onOpenCamera: () -> Void
+    let onOpenPhotoLibrary: () -> Void
+    let onToggleNotes: () -> Void
+    let onOpenFindInPage: () -> Void
     let onShowLastAnswer: () -> Void
     let onExitStealth: () -> Void
     let onOpenSettings: () -> Void
@@ -1148,9 +1390,39 @@ private struct BottomActionBar: View {
         .disabled(viewModel.isLoadingAI)
         .contentShape(Capsule())
         .contextMenu {
+            Button(action: onOpenQuickAsk) {
+                Label("Запитати текстом (без фото)", systemImage: "text.bubble.fill")
+            }
+
             Button(action: onStartCrop) {
                 Label("Виділити область екрана", systemImage: "crop")
             }
+
+            Menu {
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button(action: onOpenCamera) {
+                        Label("Зробити фото (Камера)", systemImage: "camera.fill")
+                    }
+                }
+                Button(action: onOpenPhotoLibrary) {
+                    Label("Вибрати з галереї", systemImage: "photo.on.rectangle")
+                }
+            } label: {
+                Label("Фото із зошита / галереї", systemImage: "camera")
+            }
+
+            Button(action: onToggleNotes) {
+                Label(
+                    isNotesVisible ? "Сховати шпаргалку" : "Блокнот-шпаргалка",
+                    systemImage: isNotesVisible ? "checkmark.circle.fill" : "note.text"
+                )
+            }
+
+            Button(action: onOpenFindInPage) {
+                Label("Знайти на сторінці", systemImage: "magnifyingglass")
+            }
+
+            Divider()
 
             Menu {
                 ForEach(CaptureMode.allCases) { mode in

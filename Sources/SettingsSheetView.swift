@@ -669,6 +669,26 @@ struct SettingsSheetView: View {
                     .font(.system(size: 14, weight: .medium))
             }
 
+            Toggle(isOn: $aiSettings.adBlockEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Блокувальник реклами й трекерів", systemImage: "hand.raised.fill")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Нативний фільтр WebKit без JS-ін'єкцій: прискорює сайти та економить батарею.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Toggle(isOn: $aiSettings.desktopModeEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Версія сайтів для ПК", systemImage: "desktopcomputer")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Відкриває сторінки у повному десктопному режимі Safari.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
             VStack(alignment: .leading, spacing: 8) {
                 Label("Обхід перевірок сайту", systemImage: "shield.lefthalf.filled")
                     .font(.system(size: 14, weight: .medium))
@@ -700,7 +720,7 @@ struct SettingsSheetView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Label("Стелс-режим (струшування)", systemImage: "eye.slash.fill")
                         .font(.system(size: 14, weight: .medium))
-                    Text("Струсіть iPhone, щоб миттєво сховати ШІ. Повторно — повернути назад.")
+                    Text("Струсіть iPhone, щоб миттєво сховати ШІ та шпаргалку. Повторно — повернути назад.")
                         .font(.system(size: 11.5))
                         .foregroundColor(.secondary)
                 }
@@ -731,7 +751,7 @@ struct SettingsSheetView: View {
                 Text("Версія додатка")
                     .foregroundColor(.secondary)
                 Spacer()
-                Text("BypassBrowser \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5")")
+                Text("BypassBrowser \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6")")
                     .foregroundColor(.secondary)
             }
             .font(.system(size: 13))

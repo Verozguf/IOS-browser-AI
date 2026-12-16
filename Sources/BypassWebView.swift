@@ -9,6 +9,8 @@ struct BypassWebView: UIViewRepresentable {
     let pageZoomPercent: Int
     let bypassMode: BypassProtectionMode
     let unlockCopySelection: Bool
+    let adBlockEnabled: Bool
+    let desktopModeEnabled: Bool
 
     /// Zero-footprint event suppression: runs at document-start BEFORE page scripts without
     /// modifying EventTarget.prototype.addEventListener or Fullscreen API.
@@ -219,13 +221,17 @@ struct BypassWebView: UIViewRepresentable {
             mode: bypassMode,
             unlockCopy: unlockCopySelection
         )
+        ContentBlockerManager.shared.apply(enabled: adBlockEnabled, to: userContentController)
         context.coordinator.appliedBypassMode = bypassMode
         context.coordinator.appliedUnlockCopy = unlockCopySelection
+        context.coordinator.appliedAdBlock = adBlockEnabled
+        context.coordinator.desktopModeEnabled = desktopModeEnabled
 
         let config = WKWebViewConfiguration()
         config.userContentController = userContentController
         config.allowsInlineMediaPlayback = true
         config.suppressesIncrementalRendering = false
+        config.defaultWebpagePreferences.preferredContentMode = desktopModeEnabled ? .desktop : .mobile
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -268,6 +274,20 @@ struct BypassWebView: UIViewRepresentable {
                 unlockCopy: unlockCopySelection
             )
         }
+        if context.coordinator.appliedAdBlock != adBlockEnabled {
+            context.coordinator.appliedAdBlock = adBlockEnabled
+            ContentBlockerManager.shared.apply(
+                enabled: adBlockEnabled,
+                to: uiView.configuration.userContentController
+            )
+        }
+        if context.coordinator.desktopModeEnabled != desktopModeEnabled {
+            context.coordinator.desktopModeEnabled = desktopModeEnabled
+            uiView.configuration.defaultWebpagePreferences.preferredContentMode = desktopModeEnabled ? .desktop : .mobile
+            if tabID == viewModel.activeTabID && uiView.url != nil {
+                uiView.reload()
+            }
+        }
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
@@ -284,6 +304,8 @@ struct BypassWebView: UIViewRepresentable {
         private var observations: [NSKeyValueObservation] = []
         var appliedBypassMode: BypassProtectionMode = .stealth
         var appliedUnlockCopy = true
+        var appliedAdBlock = true
+        var desktopModeEnabled = false
 
         init(viewModel: WebViewModel, tabID: UUID) {
             self.viewModel = viewModel
@@ -299,6 +321,16 @@ struct BypassWebView: UIViewRepresentable {
             observations.forEach { $0.invalidate() }
             observations.removeAll()
             viewModel.unregisterWebView(for: tabID)
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            preferences: WKWebpagePreferences,
+            decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
+        ) {
+            preferences.preferredContentMode = desktopModeEnabled ? .desktop : .mobile
+            decisionHandler(.allow, preferences)
         }
 
         func attachObservers(to webView: WKWebView) {

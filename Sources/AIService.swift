@@ -55,6 +55,7 @@ enum AIService {
         base64Image: String?,
         pageText: String? = nil,
         followUp: AIFollowUpContext? = nil,
+        directQuestion: String? = nil,
         config: AIRequestConfig,
         pingTextOverride: String? = nil
     ) throws -> URLRequest {
@@ -73,7 +74,14 @@ enum AIService {
         if let override = pingTextOverride {
             prompt = override
         } else if let followUp = followUp {
-            let sourceNote = hasImage ? "Повернись до того ж завдання на скріншоті." : "Повернись до того ж завдання з тексту сторінки."
+            let sourceNote: String
+            if hasImage {
+                sourceNote = "Повернись до того ж завдання на скріншоті."
+            } else if let direct = directQuestion, !direct.isEmpty {
+                sourceNote = "Повернись до попереднього запитання користувача: «\(direct)»."
+            } else {
+                sourceNote = "Повернись до того ж завдання з тексту сторінки."
+            }
             prompt = """
             \(sourceNote)
             Твоя попередня відповідь була:
@@ -82,6 +90,14 @@ enum AIService {
             Уточнення користувача: \(followUp.userQuestion)
             Відповідай українською, чітко та по суті.
             """
+        } else if let direct = directQuestion?.trimmingCharacters(in: .whitespacesAndNewlines), !direct.isEmpty {
+            if config.detailedOverride {
+                prompt = "Дай чітке покрокове пояснення та відповідь українською.\n\nЗапитання: \(direct)"
+            } else if config.concise {
+                prompt = "Відповідай українською максимально коротко, точно і по суті.\n\nЗапитання: \(direct)"
+            } else {
+                prompt = "Відповідай українською чітко, точно і зрозуміло (2–4 речення).\n\nЗапитання: \(direct)"
+            }
         } else if config.detailedOverride {
             let intro = hasImage ? "На скріншоті тест або завдання." : "Нижче наведено текст тесту або завдання."
             prompt = "\(intro) Дай чітке покрокове пояснення розв'язку та виділи фінальну правильну відповідь. Відповідай українською."
@@ -96,6 +112,7 @@ enum AIService {
         }
 
         if !isPing,
+           directQuestion == nil,
            let extracted = pageText?.trimmingCharacters(in: .whitespacesAndNewlines),
            !extracted.isEmpty {
             let header = hasImage

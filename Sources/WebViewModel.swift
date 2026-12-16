@@ -43,6 +43,13 @@ final class WebViewModel: ObservableObject {
     private struct CapturedPayload {
         let base64Image: String?
         let pageText: String?
+        let directQuestion: String?
+
+        init(base64Image: String?, pageText: String?, directQuestion: String? = nil) {
+            self.base64Image = base64Image
+            self.pageText = pageText
+            self.directQuestion = directQuestion
+        }
     }
 
     private final class WeakWebViewBox {
@@ -69,6 +76,7 @@ final class WebViewModel: ObservableObject {
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var isPageLoading = false
+    @Published var findMatchCount: Int = 0
 
     // MARK: - Clipboard Suggestion
     @Published var clipboardSuggestion: ClipboardSuggestion?
@@ -689,6 +697,137 @@ final class WebViewModel: ObservableObject {
         }
     }
 
+    func analyzeExternalImage(_ image: UIImage, configs: [AIRequestConfig]) {
+        guard let primary = configs.first else { return }
+        guard validatePrimaryConfig(primary) else { return }
+
+        currentTask?.cancel()
+        clipboardSuggestion = nil
+        errorEntry = nil
+        let requestID = UUID()
+        activeRequestID = requestID
+        isLoadingAI = true
+        isOverlayVisible = false
+        loadingProvider = primary.provider
+        loadingModelBadge = primary.badgeText
+        loadingStatusText = "Аналіз фото..."
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let optimizedImage = Self.downscaleImage(image, maxDimension: primary.quality.maxDimension)
+            guard let imageData = optimizedImage.jpegData(compressionQuality: primary.quality.jpegCompression) else {
+                DispatchQueue.main.async {
+                    guard self.activeRequestID == requestID else { return }
+                    self.presentError("Не вдалося обробити фото.", config: primary)
+                }
+                return
+            }
+
+            let payload = CapturedPayload(
+                base64Image: imageData.base64EncodedString(),
+                pageText: nil
+            )
+            DispatchQueue.main.async {
+                guard self.activeRequestID == requestID else { return }
+                self.executeQueue(
+                    payload: payload,
+                    followUp: nil,
+                    configs: configs,
+                    index: 0,
+                    requestID: requestID,
+                    firstErrorMessage: nil
+                )
+            }
+        }
+    }
+
+    func askDirectQuestion(_ question: String, configs: [AIRequestConfig]) {
+        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let primary = configs.first else { return }
+        guard validatePrimaryConfig(primary) else { return }
+
+        currentTask?.cancel()
+        clipboardSuggestion = nil
+        errorEntry = nil
+        let requestID = UUID()
+        activeRequestID = requestID
+        isLoadingAI = true
+        isOverlayVisible = false
+        loadingProvider = primary.provider
+        loadingModelBadge = primary.badgeText
+        loadingStatusText = "Шукаю відповідь..."
+
+        let payload = CapturedPayload(
+            base64Image: nil,
+            pageText: nil,
+            directQuestion: trimmed
+        )
+        executeQueue(
+            payload: payload,
+            followUp: nil,
+            configs: configs,
+            index: 0,
+            requestID: requestID,
+            firstErrorMessage: nil
+        )
+    }
+
+    // MARK: - Zero-DOM-Mutation Find on Page
+
+    func findInPage(query: String, backwards: Bool = false, jumpToMatch: Bool = true) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            clearFindInPage()
+            return
+        }
+        guard let webView = webView,
+              let data = try? JSONSerialization.data(withJSONObject: [trimmed]),
+              let jsonArray = String(data: data, encoding: .utf8) else {
+            return
+        }
+
+        let backwardsFlag = backwards ? "true" : "false"
+        let jumpFlag = jumpToMatch ? "true" : "false"
+        let js = """
+        (function() {
+            const q = \(jsonArray)[0];
+            if (!q) { return 0; }
+            const bodyText = (document.body && document.body.innerText) ? document.body.innerText.toLowerCase() : '';
+            const needle = q.toLowerCase();
+            let count = 0;
+            let pos = 0;
+            while (needle.length > 0) {
+                const idx = bodyText.indexOf(needle, pos);
+                if (idx === -1) { break; }
+                count++;
+                pos = idx + needle.length;
+                if (count >= 999) { break; }
+            }
+            if (\(jumpFlag) && count > 0 && typeof window.find === 'function') {
+                window.find(q, false, \(backwardsFlag), true, false, false, false);
+            }
+            return count;
+        })();
+        """
+
+        webView.evaluateJavaScript(js) { [weak self] result, _ in
+            DispatchQueue.main.async {
+                if let count = result as? Int {
+                    self?.findMatchCount = count
+                } else if let num = result as? NSNumber {
+                    self?.findMatchCount = num.intValue
+                } else {
+                    self?.findMatchCount = 0
+                }
+            }
+        }
+    }
+
+    func clearFindInPage() {
+        findMatchCount = 0
+        webView?.evaluateJavaScript("window.getSelection && window.getSelection().removeAllRanges();", completionHandler: nil)
+    }
+
     private func captureContent(
         from webView: WKWebView,
         mode: CaptureMode,
@@ -902,6 +1041,7 @@ final class WebViewModel: ObservableObject {
                 base64Image: payload.base64Image,
                 pageText: payload.pageText,
                 followUp: followUp,
+                directQuestion: payload.directQuestion,
                 config: config
             )
         } catch {
@@ -1021,14 +1161,17 @@ final class WebViewModel: ObservableObject {
         let pixelHeight = image.size.height * image.scale
         let longestSide = max(pixelWidth, pixelHeight)
 
-        guard longestSide > maxDimension, longestSide > 0 else {
+        guard longestSide > 0 else { return image }
+        let needsResize = longestSide > maxDimension
+        let needsOrientationFix = image.imageOrientation != .up
+        guard needsResize || needsOrientationFix else {
             return image
         }
 
-        let ratio = maxDimension / longestSide
+        let ratio = needsResize ? (maxDimension / longestSide) : 1.0
         let targetSize = CGSize(
-            width: floor(pixelWidth * ratio),
-            height: floor(pixelHeight * ratio)
+            width: max(1, floor(pixelWidth * ratio)),
+            height: max(1, floor(pixelHeight * ratio))
         )
 
         let format = UIGraphicsImageRendererFormat()

@@ -59,6 +59,18 @@ final class AISettingsStore: ObservableObject {
         didSet { defaults.set(unlockCopySelection, forKey: Keys.unlockCopySelection) }
     }
 
+    @Published var adBlockEnabled: Bool {
+        didSet { defaults.set(adBlockEnabled, forKey: Keys.adBlockEnabled) }
+    }
+
+    @Published var desktopModeEnabled: Bool {
+        didSet { defaults.set(desktopModeEnabled, forKey: Keys.desktopModeEnabled) }
+    }
+
+    @Published var cheatSheetNotes: String {
+        didSet { defaults.set(cheatSheetNotes, forKey: Keys.cheatSheetNotes) }
+    }
+
     @Published var stealthShakeEnabled: Bool {
         didSet { defaults.set(stealthShakeEnabled, forKey: Keys.stealthShakeEnabled) }
     }
@@ -92,6 +104,9 @@ final class AISettingsStore: ObservableObject {
         static let keepScreenAwake = "app_keep_screen_awake"
         static let bypassMode = "browser_bypass_mode"
         static let unlockCopySelection = "browser_unlock_copy_selection"
+        static let adBlockEnabled = "browser_adblock_enabled"
+        static let desktopModeEnabled = "browser_desktop_mode"
+        static let cheatSheetNotes = "app_cheat_sheet_notes"
         static let stealthShakeEnabled = "app_stealth_shake"
         static let stealthHideAIButton = "app_stealth_hide_ai_button"
         static let pageZoomPercent = "browser_page_zoom"
@@ -161,6 +176,13 @@ final class AISettingsStore: ObservableObject {
         self.unlockCopySelection = defaults.object(forKey: Keys.unlockCopySelection) != nil
             ? defaults.bool(forKey: Keys.unlockCopySelection)
             : true
+
+        self.adBlockEnabled = defaults.object(forKey: Keys.adBlockEnabled) != nil
+            ? defaults.bool(forKey: Keys.adBlockEnabled)
+            : true
+
+        self.desktopModeEnabled = defaults.bool(forKey: Keys.desktopModeEnabled)
+        self.cheatSheetNotes = defaults.string(forKey: Keys.cheatSheetNotes) ?? ""
 
         self.stealthShakeEnabled = defaults.object(forKey: Keys.stealthShakeEnabled) != nil
             ? defaults.bool(forKey: Keys.stealthShakeEnabled)
