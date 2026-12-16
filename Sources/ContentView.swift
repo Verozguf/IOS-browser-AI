@@ -933,6 +933,25 @@ private struct BottomActionBar: View {
                 Label("Режим: \(aiSettings.captureMode.title)", systemImage: aiSettings.captureMode.iconName)
             }
 
+            if !activeProvider.presets.isEmpty {
+                let currentConfig = aiSettings.activeRequestConfig
+                Menu {
+                    ForEach(activeProvider.presets) { preset in
+                        Button(action: {
+                            Haptics.selection()
+                            aiSettings.setModelID(preset.id, for: activeProvider)
+                        }) {
+                            Label(
+                                preset.displayName,
+                                systemImage: currentConfig.modelID == preset.id ? "checkmark.circle.fill" : "cpu"
+                            )
+                        }
+                    }
+                } label: {
+                    Label("Модель: \(currentConfig.badgeText)", systemImage: "cpu")
+                }
+            }
+
             Divider()
 
             ForEach(AIProvider.allCases) { provider in

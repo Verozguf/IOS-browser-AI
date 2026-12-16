@@ -264,19 +264,24 @@ enum AIProvider: String, CaseIterable, Identifiable {
         case .gemini:
             return [
                 AIModelPreset(
+                    id: "gemini-4-hydrogen",
+                    displayName: "Gemini 4 Hydrogen",
+                    subtitle: "Найкращий баланс розуму й швидкості (Free + Paid)"
+                ),
+                AIModelPreset(
                     id: "gemini-3.5-flash-lite",
                     displayName: "Gemini 3.5 Flash-Lite",
-                    subtitle: "Швидка, безкоштовний тариф (рекомендовано)"
+                    subtitle: "Миттєва для швидких тестів (Free Tier)"
                 ),
                 AIModelPreset(
-                    id: "gemini-3.6-flash",
-                    displayName: "Gemini 3.6 Flash",
-                    subtitle: "Розумніша для складних задач (Free Tier)"
+                    id: "gemini-3.8-flash",
+                    displayName: "Gemini 3.8 Flash",
+                    subtitle: "Розумна Flash-модель для багатокрокових задач"
                 ),
                 AIModelPreset(
-                    id: "gemini-3.1-flash-lite",
-                    displayName: "Gemini 3.1 Flash-Lite",
-                    subtitle: "Запасна легка модель (Free Tier)"
+                    id: "gemini-4-neon",
+                    displayName: "Gemini 4 Neon",
+                    subtitle: "Максимальна точність для найскладніших завдань"
                 )
             ]
         case .openrouter:
@@ -383,9 +388,15 @@ struct AIRequestConfig {
         let trimmedModel = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
         switch provider {
         case .gemini:
-            if trimmedModel == "gemini-3.5-flash-lite" { return "Gemini 3.5" }
-            if trimmedModel == "gemini-3.6-flash" { return "Gemini 3.6" }
-            if trimmedModel == "gemini-3.1-flash-lite" { return "Gemini 3.1" }
+            let lower = trimmedModel.lowercased()
+            let normalized = lower.hasPrefix("models/") ? String(lower.dropFirst("models/".count)) : lower
+            if normalized.contains("hydrogen") { return "Hydrogen" }
+            if normalized.contains("neon") { return "Neon" }
+            if normalized.contains("carbon") { return "Carbon" }
+            if normalized == "gemini-3.8-flash" { return "Gemini 3.8" }
+            if normalized == "gemini-3.6-flash" { return "Gemini 3.6" }
+            if normalized == "gemini-3.5-flash-lite" { return "Gemini 3.5" }
+            if normalized == "gemini-3.1-flash-lite" { return "Gemini 3.1" }
             return "Gemini"
         case .openrouter:
             return "OpenRouter"
