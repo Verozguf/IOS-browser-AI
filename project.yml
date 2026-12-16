@@ -16,7 +16,7 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_BUNDLE_IDENTIFIER: com.local.bypassbrowser
-        MARKETING_VERSION: "1.6"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "1.7"
+        CURRENT_PROJECT_VERSION: "8"
         INFOPLIST_KEY_NSCameraUsageDescription: "Доступ до камери потрібен, щоб фотографувати завдання із зошита чи дошки для аналізу ШІ."
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Доступ до фото потрібен, щоб обирати зображення завдань для аналізу ШІ."

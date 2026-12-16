@@ -443,6 +443,8 @@ struct AIAnswerEntry: Identifiable, Equatable {
     let thinkingLevel: GeminiThinkingLevel
     let isDetailed: Bool
     let usedFallback: Bool
+    let isConsensus: Bool
+    let consensusAgreed: Bool?
 
     init(
         id: UUID = UUID(),
@@ -453,7 +455,9 @@ struct AIAnswerEntry: Identifiable, Equatable {
         provider: AIProvider,
         thinkingLevel: GeminiThinkingLevel = .auto,
         isDetailed: Bool = false,
-        usedFallback: Bool = false
+        usedFallback: Bool = false,
+        isConsensus: Bool = false,
+        consensusAgreed: Bool? = nil
     ) {
         self.id = id
         self.text = text
@@ -464,6 +468,8 @@ struct AIAnswerEntry: Identifiable, Equatable {
         self.thinkingLevel = thinkingLevel
         self.isDetailed = isDetailed
         self.usedFallback = usedFallback
+        self.isConsensus = isConsensus
+        self.consensusAgreed = consensusAgreed
     }
 }
 

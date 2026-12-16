@@ -44,6 +44,10 @@ final class AISettingsStore: ObservableObject {
         didSet { defaults.set(cardOpacity, forKey: Keys.cardOpacity) }
     }
 
+    @Published var compactPillMode: Bool {
+        didSet { defaults.set(compactPillMode, forKey: Keys.compactPillMode) }
+    }
+
     @Published var keepScreenAwake: Bool {
         didSet {
             defaults.set(keepScreenAwake, forKey: Keys.keepScreenAwake)
@@ -101,6 +105,7 @@ final class AISettingsStore: ObservableObject {
         static let autoFallback = "ai_auto_fallback"
         static let customPrompt = "ai_custom_prompt"
         static let cardOpacity = "ai_card_opacity"
+        static let compactPillMode = "ai_compact_pill_mode"
         static let keepScreenAwake = "app_keep_screen_awake"
         static let bypassMode = "browser_bypass_mode"
         static let unlockCopySelection = "browser_unlock_copy_selection"
@@ -164,6 +169,7 @@ final class AISettingsStore: ObservableObject {
             ? defaults.double(forKey: Keys.cardOpacity)
             : 0.95
         self.cardOpacity = min(max(savedOpacity, 0.45), 1.0)
+        self.compactPillMode = defaults.bool(forKey: Keys.compactPillMode)
 
         self.keepScreenAwake = defaults.object(forKey: Keys.keepScreenAwake) != nil
             ? defaults.bool(forKey: Keys.keepScreenAwake)
@@ -321,7 +327,7 @@ final class AISettingsStore: ObservableObject {
 
     /// Selects the strongest alternative AI model/provider to double-check an existing answer.
     func verificationTarget(for entry: AIAnswerEntry?) -> (label: String, configs: [AIRequestConfig])? {
-        guard let entry = entry, !entry.isError else { return nil }
+        guard let entry = entry, !entry.isError, !entry.isConsensus else { return nil }
 
         let entryModelLower = entry.modelID.lowercased()
         let isAlreadyHydrogen = entry.provider == .gemini &&
@@ -355,6 +361,58 @@ final class AISettingsStore: ObservableObject {
                 thinkingOverride: .high
             )
             return ("Глибоко", [deepHydrogen])
+        }
+
+        return nil
+    }
+
+    /// Picks two distinct AI configs to run in parallel for 2x Consensus verification.
+    func consensusPair() -> (primary: AIRequestConfig, secondary: AIRequestConfig)? {
+        let primary = requestConfig(for: selectedProvider, detailed: false)
+        guard isConfigured(provider: selectedProvider) else { return nil }
+
+        // 1. Prefer a second distinct configured provider (preferring Gemini Hydrogen if Gemini isn't primary)
+        if selectedProvider != .gemini && isConfigured(provider: .gemini) {
+            let hydrogen = requestConfig(
+                for: .gemini,
+                detailed: false,
+                modelOverride: "gemini-4-hydrogen",
+                thinkingOverride: .high
+            )
+            return (primary, hydrogen)
+        }
+
+        if let secondProvider = AIProvider.allCases.first(where: { $0 != selectedProvider && isConfigured(provider: $0) }) {
+            let secondary = requestConfig(for: secondProvider, detailed: false)
+            return (primary, secondary)
+        }
+
+        // 2. If only Gemini is configured, pair active model with Gemini 4 Hydrogen or Gemini 3.8 Flash
+        if selectedProvider == .gemini {
+            let primaryLower = primary.modelID.lowercased()
+            if primaryLower.contains("hydrogen") {
+                let flash38 = requestConfig(
+                    for: .gemini,
+                    detailed: false,
+                    modelOverride: "gemini-3.8-flash",
+                    thinkingOverride: .medium
+                )
+                return (primary, flash38)
+            } else {
+                let hydrogen = requestConfig(
+                    for: .gemini,
+                    detailed: false,
+                    modelOverride: "gemini-4-hydrogen",
+                    thinkingOverride: .high
+                )
+                return (primary, hydrogen)
+            }
+        }
+
+        // 3. Single non-Gemini provider with a second preset model
+        if let alternatePreset = selectedProvider.presets.first(where: { $0.id != primary.modelID }) {
+            let secondary = requestConfig(for: selectedProvider, detailed: false, modelOverride: alternatePreset.id)
+            return (primary, secondary)
         }
 
         return nil

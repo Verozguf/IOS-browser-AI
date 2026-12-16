@@ -472,6 +472,16 @@ struct SettingsSheetView: View {
                 .opacity(aiSettings.cardOpacity)
             }
             .padding(.vertical, 2)
+
+            Toggle(isOn: $aiSettings.compactPillMode) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Режим міні-пілюлі (непомітна відповідь)")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Відповідь одразу з'являється крихітною пілюлею в кутку екрана. Натисніть на неї, щоб розгорнути.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
         }
     }
 

@@ -95,6 +95,7 @@ final class WebViewModel: ObservableObject {
 
     private let maxHistoryCount = 15
     private var currentTask: URLSessionDataTask?
+    private var secondaryTask: URLSessionDataTask?
     private var activeRequestID = UUID()
     private var snapshotCache: [UUID: CapturedPayload] = [:]
 
@@ -441,9 +442,15 @@ final class WebViewModel: ObservableObject {
     }
 
     // MARK: - AI Analysis & Auto-Fallback
-    func cancelAIRequest() {
+    private func cancelActiveTasks() {
         currentTask?.cancel()
         currentTask = nil
+        secondaryTask?.cancel()
+        secondaryTask = nil
+    }
+
+    func cancelAIRequest() {
+        cancelActiveTasks()
         activeRequestID = UUID()
         isLoadingAI = false
     }
@@ -458,7 +465,7 @@ final class WebViewModel: ObservableObject {
         guard validatePrimaryConfig(primary) else { return }
         guard let webView = webView else { return }
 
-        currentTask?.cancel()
+        cancelActiveTasks()
         clipboardSuggestion = nil
         errorEntry = nil
         let requestID = UUID()
@@ -551,7 +558,7 @@ final class WebViewModel: ObservableObject {
             return
         }
 
-        currentTask?.cancel()
+        cancelActiveTasks()
         clipboardSuggestion = nil
         errorEntry = nil
         let requestID = UUID()
@@ -610,7 +617,7 @@ final class WebViewModel: ObservableObject {
 
         if let id = entryID, let cachedPayload = snapshotCache[id] {
             guard validatePrimaryConfig(primary) else { return }
-            currentTask?.cancel()
+            cancelActiveTasks()
             clipboardSuggestion = nil
             errorEntry = nil
             let requestID = UUID()
@@ -644,7 +651,7 @@ final class WebViewModel: ObservableObject {
 
         if let id = entry?.id, let cachedPayload = snapshotCache[id] {
             guard validatePrimaryConfig(primary) else { return }
-            currentTask?.cancel()
+            cancelActiveTasks()
             clipboardSuggestion = nil
             errorEntry = nil
             let requestID = UUID()
@@ -673,7 +680,7 @@ final class WebViewModel: ObservableObject {
 
         if let id = entryID, let cachedPayload = snapshotCache[id] {
             guard validatePrimaryConfig(primary) else { return }
-            currentTask?.cancel()
+            cancelActiveTasks()
             clipboardSuggestion = nil
             errorEntry = nil
             let requestID = UUID()
@@ -701,7 +708,7 @@ final class WebViewModel: ObservableObject {
         guard let primary = configs.first else { return }
         guard validatePrimaryConfig(primary) else { return }
 
-        currentTask?.cancel()
+        cancelActiveTasks()
         clipboardSuggestion = nil
         errorEntry = nil
         let requestID = UUID()
@@ -746,7 +753,7 @@ final class WebViewModel: ObservableObject {
         guard !trimmed.isEmpty, let primary = configs.first else { return }
         guard validatePrimaryConfig(primary) else { return }
 
-        currentTask?.cancel()
+        cancelActiveTasks()
         clipboardSuggestion = nil
         errorEntry = nil
         let requestID = UUID()
@@ -770,6 +777,292 @@ final class WebViewModel: ObservableObject {
             requestID: requestID,
             firstErrorMessage: nil
         )
+    }
+
+    func analyzeConsensus(primary: AIRequestConfig, secondary: AIRequestConfig) {
+        guard validatePrimaryConfig(primary) else { return }
+        guard validatePrimaryConfig(secondary) else { return }
+        guard let webView = webView else { return }
+
+        cancelActiveTasks()
+        clipboardSuggestion = nil
+        errorEntry = nil
+        let requestID = UUID()
+        activeRequestID = requestID
+        isLoadingAI = true
+        isOverlayVisible = false
+        loadingProvider = primary.provider
+        loadingModelBadge = "2× ШІ"
+        loadingStatusText = "\(primary.badgeText) + \(secondary.badgeText)..."
+
+        captureContent(
+            from: webView,
+            mode: primary.captureMode,
+            quality: primary.quality
+        ) { [weak self] image, alreadySized, pageText in
+            guard let self = self, self.activeRequestID == requestID else { return }
+
+            let hasText = !(pageText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            guard image != nil || hasText else {
+                self.presentError("Не вдалося отримати вміст сторінки.", config: primary)
+                return
+            }
+
+            guard let image = image else {
+                let payload = CapturedPayload(base64Image: nil, pageText: pageText)
+                self.executeConsensus(
+                    payload: payload,
+                    primary: primary,
+                    secondary: secondary,
+                    requestID: requestID
+                )
+                return
+            }
+
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self = self else { return }
+                let optimizedImage = alreadySized
+                    ? image
+                    : Self.downscaleImage(image, maxDimension: primary.quality.maxDimension)
+                guard let imageData = optimizedImage.jpegData(compressionQuality: primary.quality.jpegCompression) else {
+                    DispatchQueue.main.async {
+                        guard self.activeRequestID == requestID else { return }
+                        self.presentError("Не вдалося підготувати зображення.", config: primary)
+                    }
+                    return
+                }
+
+                let payload = CapturedPayload(
+                    base64Image: imageData.base64EncodedString(),
+                    pageText: pageText
+                )
+                DispatchQueue.main.async {
+                    guard self.activeRequestID == requestID else { return }
+                    self.executeConsensus(
+                        payload: payload,
+                        primary: primary,
+                        secondary: secondary,
+                        requestID: requestID
+                    )
+                }
+            }
+        }
+    }
+
+    private func executeConsensus(
+        payload: CapturedPayload,
+        primary: AIRequestConfig,
+        secondary: AIRequestConfig,
+        requestID: UUID
+    ) {
+        var resultA: Result<String, Error>?
+        var resultB: Result<String, Error>?
+
+        let finalizeIfReady = { [weak self] in
+            guard let self = self,
+                  self.activeRequestID == requestID,
+                  let resA = resultA,
+                  let resB = resultB else {
+                return
+            }
+
+            self.isLoadingAI = false
+
+            switch (resA, resB) {
+            case (.success(let ansA), .success(let ansB)):
+                let agreed = Self.consensusAnswersMatch(ansA, ansB)
+                let header = agreed
+                    ? "✅ Відповіді збіглися (2/2)"
+                    : "⚖️ Відповіді двох моделей:"
+                let combined = """
+                \(header)
+
+                ▸ \(primary.badgeText):
+                \(ansA)
+
+                ▸ \(secondary.badgeText):
+                \(ansB)
+                """
+                let badge = agreed ? "Збіг 2/2" : "\(primary.badgeText) + \(secondary.badgeText)"
+                self.appendEntry(
+                    AIAnswerEntry(
+                        text: combined,
+                        isError: false,
+                        modelBadge: badge,
+                        modelID: primary.modelID,
+                        provider: primary.provider,
+                        thinkingLevel: primary.thinkingLevel,
+                        isDetailed: false,
+                        usedFallback: false,
+                        isConsensus: true,
+                        consensusAgreed: agreed
+                    ),
+                    payload: payload
+                )
+                if agreed {
+                    Haptics.success()
+                } else {
+                    Haptics.selection()
+                }
+
+            case (.success(let ansA), .failure(let errB)):
+                let text = """
+                ▸ \(primary.badgeText):
+                \(ansA)
+
+                (\(secondary.badgeText) не відповів: \(errB.localizedDescription))
+                """
+                self.appendEntry(
+                    AIAnswerEntry(
+                        text: text,
+                        isError: false,
+                        modelBadge: "\(primary.badgeText) (1/2)",
+                        modelID: primary.modelID,
+                        provider: primary.provider,
+                        thinkingLevel: primary.thinkingLevel,
+                        isConsensus: true,
+                        consensusAgreed: nil
+                    ),
+                    payload: payload
+                )
+                Haptics.success()
+
+            case (.failure(let errA), .success(let ansB)):
+                let text = """
+                ▸ \(secondary.badgeText):
+                \(ansB)
+
+                (\(primary.badgeText) не відповів: \(errA.localizedDescription))
+                """
+                self.appendEntry(
+                    AIAnswerEntry(
+                        text: text,
+                        isError: false,
+                        modelBadge: "\(secondary.badgeText) (1/2)",
+                        modelID: secondary.modelID,
+                        provider: secondary.provider,
+                        thinkingLevel: secondary.thinkingLevel,
+                        isConsensus: true,
+                        consensusAgreed: nil
+                    ),
+                    payload: payload
+                )
+                Haptics.success()
+
+            case (.failure(let errA), .failure(let errB)):
+                let message = "\(primary.badgeText): \(errA.localizedDescription)\n\(secondary.badgeText): \(errB.localizedDescription)"
+                self.presentError(message, config: primary)
+            }
+        }
+
+        let startSingle: (AIRequestConfig, Bool) -> Void = { [weak self] config, isFirst in
+            guard let self = self else { return }
+            let request: URLRequest
+            do {
+                request = try AIService.buildRequest(
+                    base64Image: payload.base64Image,
+                    pageText: payload.pageText,
+                    followUp: nil,
+                    directQuestion: payload.directQuestion,
+                    config: config
+                )
+            } catch {
+                if isFirst { resultA = .failure(error) } else { resultB = .failure(error) }
+                finalizeIfReady()
+                return
+            }
+
+            let task = AIService.session.dataTask(with: request) { [weak self] data, response, error in
+                DispatchQueue.main.async {
+                    guard let self = self, self.activeRequestID == requestID else { return }
+                    if isFirst {
+                        self.currentTask = nil
+                    } else {
+                        self.secondaryTask = nil
+                    }
+
+                    if let nsError = error as NSError?, nsError.code == NSURLErrorCancelled {
+                        return
+                    }
+
+                    let outcome: Result<String, Error>
+                    if let error = error {
+                        outcome = .failure(AIServiceError.network(error))
+                    } else if let data = data {
+                        do {
+                            let answer = try AIService.parseResponse(
+                                data: data,
+                                httpResponse: response as? HTTPURLResponse,
+                                provider: config.provider
+                            )
+                            outcome = .success(answer)
+                        } catch {
+                            outcome = .failure(error)
+                        }
+                    } else {
+                        outcome = .failure(AIServiceError.invalidResponse)
+                    }
+
+                    if isFirst {
+                        resultA = outcome
+                        if resultB == nil {
+                            self.loadingStatusText = "1/2 готово (\(config.badgeText))..."
+                        }
+                    } else {
+                        resultB = outcome
+                        if resultA == nil {
+                            self.loadingStatusText = "1/2 готово (\(config.badgeText))..."
+                        }
+                    }
+                    finalizeIfReady()
+                }
+            }
+
+            if isFirst {
+                self.currentTask = task
+            } else {
+                self.secondaryTask = task
+            }
+            task.resume()
+        }
+
+        startSingle(primary, true)
+        startSingle(secondary, false)
+    }
+
+    private static func normalizeForConsensus(_ raw: String) -> String {
+        let stripped = raw
+            .replacingOccurrences(of: "*", with: "")
+            .replacingOccurrences(of: "`", with: "")
+            .replacingOccurrences(of: "_", with: "")
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!;:")))
+            .lowercased()
+        let parts = stripped.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+        return parts.joined(separator: " ")
+    }
+
+    private static func consensusAnswersMatch(_ first: String, _ second: String) -> Bool {
+        let a = normalizeForConsensus(first)
+        let b = normalizeForConsensus(second)
+        guard !a.isEmpty && !b.isEmpty else { return false }
+        if a == b { return true }
+
+        // Only treat prefix match as agreed when one answer is a standalone option letter (e.g. "б" vs "б) київ")
+        let optionLetters: Set<Character> = ["а", "б", "в", "г", "д", "е", "a", "b", "c", "d", "e"]
+        let shorter = a.count <= b.count ? a : b
+        let longer = a.count <= b.count ? b : a
+        let cleanShort = shorter.trimmingCharacters(in: CharacterSet(charactersIn: ")]."))
+        if cleanShort.count == 1,
+           let letter = cleanShort.first,
+           optionLetters.contains(letter),
+           longer.first == letter,
+           longer.count >= 2 {
+            let secondChar = longer[longer.index(after: longer.startIndex)]
+            if secondChar == ")" || secondChar == "." || secondChar == " " || secondChar == "-" || secondChar == "—" {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: - Zero-DOM-Mutation Find on Page

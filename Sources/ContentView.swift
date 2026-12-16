@@ -104,6 +104,7 @@ struct ContentView: View {
                     historyIndex: viewModel.currentHistoryIndex,
                     historyCount: viewModel.answerHistory.count,
                     cardOpacity: aiSettings.cardOpacity,
+                    compactPillMode: aiSettings.compactPillMode,
                     isLowPowerMode: lowPower,
                     verifyButtonLabel: verifyTarget?.label,
                     onCancel: {
@@ -260,6 +261,7 @@ struct ContentView: View {
                     }
                 },
                 onAnalyze: { triggerAIAnalysis() },
+                onConsensus: { triggerConsensus() },
                 onStartCrop: {
                     Haptics.light()
                     isEditingURL = false
@@ -454,6 +456,18 @@ struct ContentView: View {
         isCroppingRegion = false
         showQuickAsk = false
         viewModel.analyzeScreen(configs: aiSettings.requestQueue(detailed: false))
+    }
+
+    private func triggerConsensus() {
+        Haptics.medium()
+        isEditingURL = false
+        isCroppingRegion = false
+        showQuickAsk = false
+        if let pair = aiSettings.consensusPair() {
+            viewModel.analyzeConsensus(primary: pair.primary, secondary: pair.secondary)
+        } else {
+            viewModel.analyzeScreen(configs: aiSettings.requestQueue(detailed: false))
+        }
     }
 
     private func triggerVerify(configs: [AIRequestConfig]) {
@@ -1050,6 +1064,7 @@ private struct BottomActionBar: View {
     let isLowPowerMode: Bool
     let onExpandTopBar: () -> Void
     let onAnalyze: () -> Void
+    let onConsensus: () -> Void
     let onStartCrop: () -> Void
     let onOpenQuickAsk: () -> Void
     let onOpenCamera: () -> Void
@@ -1390,6 +1405,15 @@ private struct BottomActionBar: View {
         .disabled(viewModel.isLoadingAI)
         .contentShape(Capsule())
         .contextMenu {
+            if let pair = aiSettings.consensusPair() {
+                Button(action: onConsensus) {
+                    Label(
+                        "Консенсус 2× ШІ (\(pair.primary.badgeText) + \(pair.secondary.badgeText))",
+                        systemImage: "square.split.2x1.fill"
+                    )
+                }
+            }
+
             Button(action: onOpenQuickAsk) {
                 Label("Запитати текстом (без фото)", systemImage: "text.bubble.fill")
             }
@@ -1415,6 +1439,16 @@ private struct BottomActionBar: View {
                 Label(
                     isNotesVisible ? "Сховати шпаргалку" : "Блокнот-шпаргалка",
                     systemImage: isNotesVisible ? "checkmark.circle.fill" : "note.text"
+                )
+            }
+
+            Button(action: {
+                Haptics.selection()
+                aiSettings.compactPillMode.toggle()
+            }) {
+                Label(
+                    aiSettings.compactPillMode ? "Міні-пілюля: Увімк." : "Режим міні-пілюлі",
+                    systemImage: aiSettings.compactPillMode ? "checkmark.circle.fill" : "capsule"
                 )
             }
 

@@ -10,6 +10,7 @@ struct FloatingAIOverlay: View {
     let historyIndex: Int
     let historyCount: Int
     let cardOpacity: Double
+    let compactPillMode: Bool
     let isLowPowerMode: Bool
     let verifyButtonLabel: String?
     let onCancel: () -> Void
@@ -100,7 +101,16 @@ struct FloatingAIOverlay: View {
             return loadingProvider.accentColor
         }
         guard let entry = entry else { return .purple }
-        return entry.isError ? .orange : entry.provider.accentColor
+        if entry.isError { return .orange }
+        if entry.isConsensus {
+            return entry.consensusAgreed == true ? .green : .indigo
+        }
+        return entry.provider.accentColor
+    }
+
+    private func shouldStartMinimized(for entry: AIAnswerEntry?) -> Bool {
+        guard compactPillMode, let entry = entry else { return false }
+        return !entry.isError && !entry.isDetailed && !entry.isConsensus
     }
 
     var body: some View {
@@ -146,7 +156,7 @@ struct FloatingAIOverlay: View {
         }
         .onChange(of: entry?.id) { newID in
             if newID != nil {
-                isMinimized = false
+                isMinimized = shouldStartMinimized(for: entry)
                 didCopy = false
                 showFollowUpInput = false
                 followUpText = ""
@@ -158,8 +168,13 @@ struct FloatingAIOverlay: View {
                 showFollowUpInput = false
                 isFollowUpFocused = false
             } else if entry != nil {
-                isMinimized = false
+                isMinimized = shouldStartMinimized(for: entry)
                 didCopy = false
+            }
+        }
+        .onChange(of: compactPillMode) { enabled in
+            if entry != nil && !isLoading {
+                isMinimized = enabled ? shouldStartMinimized(for: entry) : false
             }
         }
     }
@@ -211,7 +226,10 @@ struct FloatingAIOverlay: View {
     private func clampedOrigin(in container: CGSize) -> CGPoint {
         let currentSize = activeCardSize(in: container)
         let cardW = min(currentSize.width, max(1, container.width - edgePadding * 2))
-        let raw = origin ?? CGPoint(x: (container.width - cardW) / 2, y: 10)
+        let defaultX = (compactPillMode && isMinimized)
+            ? max(edgePadding, container.width - cardW - edgePadding)
+            : (container.width - cardW) / 2
+        let raw = origin ?? CGPoint(x: defaultX, y: 10)
         return clampedPoint(raw, in: container)
     }
 
@@ -353,43 +371,61 @@ struct FloatingAIOverlay: View {
 
     // MARK: - Minimized Pill
 
-    private func minimizedPill(entry: AIAnswerEntry, in container: CGSize) -> some View {
-        let tint = entry.isError ? Color.orange : entry.provider.accentColor
+    private func entryTint(for entry: AIAnswerEntry) -> Color {
+        if entry.isError { return .orange }
+        if entry.isConsensus {
+            return entry.consensusAgreed == true ? .green : .indigo
+        }
+        return entry.provider.accentColor
+    }
 
-        return HStack(spacing: 7) {
+    private func entryIconName(for entry: AIAnswerEntry) -> String {
+        if entry.isError { return "exclamationmark.triangle.fill" }
+        if entry.isConsensus {
+            return entry.consensusAgreed == true ? "checkmark.seal.fill" : "square.split.2x1.fill"
+        }
+        return entry.provider.iconName
+    }
+
+    private func minimizedPill(entry: AIAnswerEntry, in container: CGSize) -> some View {
+        let tint = entryTint(for: entry)
+
+        return HStack(spacing: compactPillMode ? 6 : 7) {
             Button(action: {
                 Haptics.light()
                 isMinimized = false
             }) {
-                HStack(spacing: 6) {
-                    Image(systemName: entry.isError ? "exclamationmark.triangle.fill" : entry.provider.iconName)
-                        .font(.system(size: 12, weight: .semibold))
+                HStack(spacing: 5) {
+                    Image(systemName: entryIconName(for: entry))
+                        .font(.system(size: compactPillMode ? 11.5 : 12, weight: .semibold))
                         .foregroundColor(tint)
 
                     Text(entry.text.replacingOccurrences(of: "\n", with: " "))
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: compactPillMode ? 12.5 : 13, weight: .semibold))
                         .foregroundColor(.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
 
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(.secondary)
+                    if !compactPillMode {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(.secondary)
+                    }
                 }
             }
             .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.96))
 
             Button(action: onClose) {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 16))
-                    .foregroundColor(.secondary)
+                    .font(.system(size: compactPillMode ? 15 : 16))
+                    .foregroundColor(.secondary.opacity(0.85))
             }
             .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.86))
             .accessibilityLabel("Закрити")
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 7)
-        .frame(maxWidth: min(container.width - 32, 236))
+        .padding(.horizontal, compactPillMode ? 9 : 11)
+        .padding(.vertical, compactPillMode ? 6 : 7)
+        .frame(maxWidth: min(container.width - 32, compactPillMode ? 210 : 236))
         .background(AdaptiveGlassBackground(isLowPowerMode: isLowPowerMode, style: .ultraThin))
         .clipShape(Capsule())
         .overlay(
@@ -410,7 +446,7 @@ struct FloatingAIOverlay: View {
     private func expandedCard(entry: AIAnswerEntry, in container: CGSize) -> some View {
         let width = effectiveWidth(in: container)
         let bodyHeight = effectiveBodyHeight(in: container)
-        let tint = entry.isError ? Color.orange : entry.provider.accentColor
+        let tint = entryTint(for: entry)
 
         return ZStack(alignment: .bottomTrailing) {
             VStack(alignment: .leading, spacing: 0) {
@@ -424,21 +460,21 @@ struct FloatingAIOverlay: View {
 
                     HStack(spacing: 5) {
                         HStack(spacing: 5) {
-                            Image(systemName: entry.isError ? "exclamationmark.triangle.fill" : entry.provider.iconName)
+                            Image(systemName: entryIconName(for: entry))
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(tint)
 
-                            Text(entry.isError ? "Помилка" : "ШІ")
+                            Text(entry.isError ? "Помилка" : (entry.isConsensus ? "2× ШІ" : "ШІ"))
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundColor(.primary)
 
                             if width >= 220 {
                                 Text(entry.modelBadge)
                                     .font(.system(size: 10, weight: .medium))
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(entry.isConsensus ? tint : .secondary)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 1.5)
-                                    .background(Color(uiColor: .secondarySystemFill))
+                                    .background(entry.isConsensus ? tint.opacity(0.14) : Color(uiColor: .secondarySystemFill))
                                     .clipShape(Capsule())
                                     .lineLimit(1)
                             }
