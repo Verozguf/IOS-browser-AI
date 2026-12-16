@@ -545,7 +545,7 @@ struct FloatingAIOverlay: View {
                             HStack(spacing: 3) {
                                 Image(systemName: showFollowUpInput ? "bubble.left.fill" : "bubble.left")
                                     .font(.system(size: 10, weight: .semibold))
-                                if width >= 250 || entry.isDetailed {
+                                if (historyCount <= 1 && width >= 250) || entry.isDetailed || width >= 315 {
                                     Text("Уточнити")
                                         .font(.system(size: 11, weight: .semibold))
                                         .lineLimit(1)

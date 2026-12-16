@@ -625,12 +625,12 @@ private struct BottomActionBar: View {
                 .clipShape(Capsule())
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
+                .onLongPressGesture(minimumDuration: 0.65) {
+                    onExitStealth()
+                }
                 .onTapGesture {
                     Haptics.light()
                     viewModel.reloadOrStop()
-                }
-                .onLongPressGesture(minimumDuration: 0.7) {
-                    onExitStealth()
                 }
                 .transition(.opacity)
             } else {
