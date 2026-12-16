@@ -40,7 +40,7 @@ class WebViewModel: ObservableObject {
     }
 
     private func sendToGemini(base64Image: String, apiKey: String) {
-        let urlString = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=\(apiKey)"
+        let urlString = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=\(apiKey)"
         guard let url = URL(string: urlString) else {
             DispatchQueue.main.async {
                 self.isLoadingAI = false
