@@ -95,7 +95,6 @@ final class ContentBlockerManager {
         "googletagservices.com",
         "googletagmanager.com",
         "google-analytics.com",
-        "pagead2.googlesyndication.com",
         "adservice.google.com",
         "connect.facebook.net",
         "static.hotjar.com",

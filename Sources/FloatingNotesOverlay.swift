@@ -13,6 +13,8 @@ struct FloatingNotesOverlay: View {
     @State private var isMinimized = false
     @State private var didCopy = false
     @State private var copyToken = UUID()
+    @State private var confirmClear = false
+    @State private var clearToken = UUID()
     @State private var renderedSize = CGSize(width: 268, height: 220)
     @GestureState private var dragDelta: CGSize = .zero
 
@@ -196,6 +198,26 @@ struct FloatingNotesOverlay: View {
 
                     if !notes.isEmpty {
                         headerButton(
+                            systemName: confirmClear ? "trash.fill" : "trash",
+                            tint: confirmClear ? .red : .secondary,
+                            label: confirmClear ? "Натисніть ще раз, щоб очистити" : "Очистити шпаргалку"
+                        ) {
+                            if confirmClear {
+                                notes = ""
+                                confirmClear = false
+                                Haptics.medium()
+                            } else {
+                                Haptics.light()
+                                let token = UUID()
+                                clearToken = token
+                                confirmClear = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                                    if clearToken == token { confirmClear = false }
+                                }
+                            }
+                        }
+
+                        headerButton(
                             systemName: didCopy ? "checkmark" : "doc.on.doc",
                             tint: didCopy ? .green : .secondary,
                             label: "Копіювати шпаргалку"
@@ -305,7 +327,7 @@ private struct TransparentTextEditor: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UITextView, context: Context) {
-        if uiView.text != text {
+        if uiView.markedTextRange == nil && uiView.text != text {
             uiView.text = text
         }
     }

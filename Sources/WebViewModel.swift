@@ -98,6 +98,7 @@ final class WebViewModel: ObservableObject {
     private var secondaryTask: URLSessionDataTask?
     private var activeRequestID = UUID()
     private var snapshotCache: [UUID: CapturedPayload] = [:]
+    private var findDebounceWorkItem: DispatchWorkItem?
 
     init() {
         let initialSite: BookmarkSite
@@ -181,7 +182,16 @@ final class WebViewModel: ObservableObject {
 
     func handleTabURLChange(_ url: URL, for tabID: UUID) {
         if let idx = tabs.firstIndex(where: { $0.id == tabID }), tabs[idx].url != url {
+            let oldHost = tabs[idx].url?.host?.lowercased()
+            let newHost = url.host?.lowercased()
             tabs[idx].url = url
+            if let host = newHost, !host.isEmpty, oldHost != newHost {
+                let cleanHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+                tabs[idx].title = cleanHost
+                if tabID == activeTabID {
+                    pageTitle = cleanHost
+                }
+            }
         }
         if tabID == activeTabID && currentURL != url {
             currentURL = url
@@ -981,10 +991,6 @@ final class WebViewModel: ObservableObject {
                         self.secondaryTask = nil
                     }
 
-                    if let nsError = error as NSError?, nsError.code == NSURLErrorCancelled {
-                        return
-                    }
-
                     let outcome: Result<String, Error>
                     if let error = error {
                         outcome = .failure(AIServiceError.network(error))
@@ -1068,11 +1074,28 @@ final class WebViewModel: ObservableObject {
     // MARK: - Zero-DOM-Mutation Find on Page
 
     func findInPage(query: String, backwards: Bool = false, jumpToMatch: Bool = true) {
+        findDebounceWorkItem?.cancel()
+        findDebounceWorkItem = nil
+
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             clearFindInPage()
             return
         }
+
+        let work = DispatchWorkItem { [weak self] in
+            self?.runFindInPage(trimmed: trimmed, backwards: backwards, jumpToMatch: jumpToMatch)
+        }
+
+        if jumpToMatch {
+            work.perform()
+        } else {
+            findDebounceWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+        }
+    }
+
+    private func runFindInPage(trimmed: String, backwards: Bool, jumpToMatch: Bool) {
         guard let webView = webView,
               let data = try? JSONSerialization.data(withJSONObject: [trimmed]),
               let jsonArray = String(data: data, encoding: .utf8) else {
@@ -1117,6 +1140,8 @@ final class WebViewModel: ObservableObject {
     }
 
     func clearFindInPage() {
+        findDebounceWorkItem?.cancel()
+        findDebounceWorkItem = nil
         findMatchCount = 0
         webView?.evaluateJavaScript("window.getSelection && window.getSelection().removeAllRanges();", completionHandler: nil)
     }

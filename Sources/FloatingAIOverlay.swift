@@ -156,11 +156,15 @@ struct FloatingAIOverlay: View {
         }
         .onChange(of: entry?.id) { newID in
             if newID != nil {
-                isMinimized = shouldStartMinimized(for: entry)
                 didCopy = false
                 showFollowUpInput = false
                 followUpText = ""
                 isFollowUpFocused = false
+                if let entry = entry, (entry.isError || entry.isDetailed || entry.isConsensus) {
+                    isMinimized = false
+                }
+            } else {
+                isMinimized = false
             }
         }
         .onChange(of: isLoading) { loading in

@@ -75,11 +75,12 @@ struct CameraImagePicker: UIViewControllerRepresentable {
             _ picker: UIImagePickerController,
             didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
         ) {
+            let onImagePicked = parent.onImagePicked
             let image = (info[.editedImage] ?? info[.originalImage]) as? UIImage
             parent.dismiss()
             if let image = image {
                 DispatchQueue.main.async {
-                    self.parent.onImagePicked(image)
+                    onImagePicked(image)
                 }
             }
         }

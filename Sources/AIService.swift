@@ -265,7 +265,7 @@ enum AIService {
     private static func supportsThinkingLevel(model: String) -> Bool {
         let lower = model.lowercased()
         if lower.hasPrefix("gemini-4-") {
-            return true
+            return !lower.contains("tts") && !lower.contains("image")
         }
         if lower.hasPrefix("gemini-3.8-") || lower.hasPrefix("gemini-3.7-") || lower.hasPrefix("gemini-3.6-") {
             return !lower.contains("lite") && !lower.contains("tts")

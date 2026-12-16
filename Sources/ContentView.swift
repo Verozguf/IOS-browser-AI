@@ -176,7 +176,7 @@ struct ContentView: View {
                         matchCount: viewModel.findMatchCount,
                         isLowPowerMode: lowPower,
                         onQueryChange: { newValue in
-                            viewModel.findInPage(query: newValue, backwards: false, jumpToMatch: true)
+                            viewModel.findInPage(query: newValue, backwards: false, jumpToMatch: false)
                         },
                         onFindPrev: {
                             Haptics.light()
@@ -344,7 +344,7 @@ struct ContentView: View {
             if showFindInPage {
                 viewModel.clearFindInPage()
                 if !findQuery.isEmpty {
-                    viewModel.findInPage(query: findQuery, backwards: false, jumpToMatch: true)
+                    viewModel.findInPage(query: findQuery, backwards: false, jumpToMatch: false)
                 }
             }
         }
