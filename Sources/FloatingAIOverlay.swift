@@ -15,6 +15,7 @@ struct FloatingAIOverlay: View {
     let onExplainMore: () -> Void
     let onHistoryPrev: () -> Void
     let onHistoryNext: () -> Void
+    let onCopied: () -> Void
     let onClose: () -> Void
 
     @State private var origin: CGPoint?
@@ -22,6 +23,7 @@ struct FloatingAIOverlay: View {
     @State private var customBodyHeight: CGFloat?
     @State private var isMinimized = false
     @State private var didCopy = false
+    @State private var copyFeedbackID = UUID()
     @State private var isPulsing = false
 
     @State private var measuredTextHeight: CGFloat = 22
@@ -48,8 +50,8 @@ struct FloatingAIOverlay: View {
     }
 
     private var showFooterRow: Bool {
-        guard let entry = entry else { return false }
-        return historyCount > 1 || (!entry.isError && !entry.isDetailed)
+        guard let entry = entry, !entry.isError else { return false }
+        return historyCount > 1 || !entry.isDetailed
     }
 
     private var chromeVerticalOverhead: CGFloat {
@@ -404,11 +406,15 @@ struct FloatingAIOverlay: View {
                                 label: "Копіювати"
                             ) {
                                 UIPasteboard.general.string = entry.text
+                                onCopied()
                                 Haptics.light()
+                                let feedbackID = UUID()
+                                copyFeedbackID = feedbackID
                                 withAnimation(.spring(response: 0.22, dampingFraction: 0.75)) {
                                     didCopy = true
                                 }
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                                    guard copyFeedbackID == feedbackID else { return }
                                     withAnimation(.easeInOut(duration: 0.18)) {
                                         didCopy = false
                                     }

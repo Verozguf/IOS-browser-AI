@@ -10,6 +10,8 @@ struct SettingsSheetView: View {
     @State private var showClearAlert = false
     @State private var cacheCleared = false
     @State private var testResult: ConnectionTestResult = .idle
+    @State private var activeTestID = UUID()
+    @State private var activeTestTask: URLSessionDataTask?
 
     @State private var newSiteTitle = ""
     @State private var newSiteURL = ""
@@ -27,10 +29,26 @@ struct SettingsSheetView: View {
         aiSettings.rawModelID(for: provider)
     }
 
+    private var hasCustomPrompt: Bool {
+        !aiSettings.customPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var candidateNewBookmark: BookmarkSite? {
+        guard let site = BookmarkSite.custom(title: newSiteTitle, urlString: newSiteURL) else {
+            return nil
+        }
+        let key = BookmarkSite.normalizedURLKey(site.urlString)
+        let alreadyExists = aiSettings.bookmarks.contains {
+            BookmarkSite.normalizedURLKey($0.urlString) == key
+        }
+        return alreadyExists ? nil : site
+    }
+
     private var availableTemplates: [BookmarkSite] {
         BookmarkSite.suggestedTemplates.filter { template in
-            !aiSettings.bookmarks.contains {
-                $0.urlString.lowercased() == template.urlString.lowercased()
+            let templateKey = BookmarkSite.normalizedURLKey(template.urlString)
+            return !aiSettings.bookmarks.contains {
+                BookmarkSite.normalizedURLKey($0.urlString) == templateKey
             }
         }
     }
@@ -70,6 +88,18 @@ struct SettingsSheetView: View {
             }
         }
         .navigationViewStyle(.stack)
+        .onDisappear {
+            cancelConnectionTest()
+        }
+        .onChange(of: currentKey) { _ in
+            if testResult != .idle { cancelConnectionTest() }
+        }
+        .onChange(of: currentModel) { _ in
+            if testResult != .idle { cancelConnectionTest() }
+        }
+        .onChange(of: aiSettings.customEndpoint) { _ in
+            if testResult != .idle { cancelConnectionTest() }
+        }
     }
 
     // MARK: - Provider Selector
@@ -84,9 +114,9 @@ struct SettingsSheetView: View {
                     HStack(spacing: 8) {
                         ForEach(AIProvider.allCases) { item in
                             providerChip(for: item) {
+                                cancelConnectionTest()
                                 withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                                     aiSettings.selectedProvider = item
-                                    testResult = .idle
                                     proxy.scrollTo(item, anchor: .center)
                                 }
                             }
@@ -148,7 +178,7 @@ struct SettingsSheetView: View {
                         Button(action: {
                             Haptics.light()
                             aiSettings.customEndpoint = ""
-                            testResult = .idle
+                            cancelConnectionTest()
                         }) {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundColor(.secondary)
@@ -191,7 +221,7 @@ struct SettingsSheetView: View {
                     Button(role: .destructive, action: {
                         Haptics.light()
                         aiSettings.setAPIKey("", for: provider)
-                        testResult = .idle
+                        cancelConnectionTest()
                     }) {
                         Label("Очистити", systemImage: "trash")
                             .font(.system(size: 14, weight: .medium))
@@ -267,7 +297,7 @@ struct SettingsSheetView: View {
                 Button(action: {
                     Haptics.selection()
                     aiSettings.setModelID(preset.id, for: provider)
-                    testResult = .idle
+                    cancelConnectionTest()
                 }) {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -311,7 +341,16 @@ struct SettingsSheetView: View {
             header: Text("Промпт і плашка ШІ"),
             footer: Text("Якщо поле «Свій промпт» порожнє, використовується стандартна інструкція. Менша прозорість дозволяє бачити текст тесту крізь плашку.")
         ) {
-            Toggle("Максимально коротка відповідь", isOn: $aiSettings.conciseMode)
+            VStack(alignment: .leading, spacing: 3) {
+                Toggle("Максимально коротка відповідь", isOn: $aiSettings.conciseMode)
+                    .disabled(hasCustomPrompt)
+                    .opacity(hasCustomPrompt ? 0.5 : 1.0)
+                if hasCustomPrompt {
+                    Text("Не використовується, поки заповнено «Свій промпт».")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
@@ -469,7 +508,7 @@ struct SettingsSheetView: View {
                 VStack(spacing: 8) {
                     TextField("Назва (напр. Тести)", text: $newSiteTitle)
                         .font(.system(size: 14))
-                    TextField("Посилання (https://...)", text: $newSiteURL)
+                    TextField("Посилання (напр. classtime.com/code)", text: $newSiteURL)
                         .font(.system(size: 14))
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
@@ -487,18 +526,14 @@ struct SettingsSheetView: View {
                         Spacer()
 
                         Button("Зберегти сайт") {
-                            let site = BookmarkSite.custom(title: newSiteTitle, urlString: newSiteURL)
-                            aiSettings.addBookmark(site)
+                            guard let site = candidateNewBookmark, aiSettings.addBookmark(site) else { return }
                             Haptics.success()
                             showAddSiteForm = false
                             newSiteTitle = ""
                             newSiteURL = ""
                         }
                         .buttonStyle(.borderless)
-                        .disabled(
-                            newSiteTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                            newSiteURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        )
+                        .disabled(candidateNewBookmark == nil)
                     }
                     .font(.system(size: 14, weight: .semibold))
                 }
@@ -654,16 +689,30 @@ struct SettingsSheetView: View {
     private func pasteKey() {
         if let pasted = UIPasteboard.general.string {
             aiSettings.setAPIKey(pasted.trimmingCharacters(in: .whitespacesAndNewlines), for: provider)
-            testResult = .idle
+            cancelConnectionTest()
             Haptics.light()
         }
     }
 
+    private func cancelConnectionTest() {
+        activeTestTask?.cancel()
+        activeTestTask = nil
+        activeTestID = UUID()
+        testResult = .idle
+    }
+
     private func runConnectionTest() {
+        activeTestTask?.cancel()
+        activeTestTask = nil
+        let testID = UUID()
+        activeTestID = testID
         Haptics.light()
         testResult = .testing
+
         let config = aiSettings.requestConfig(for: provider)
-        AIService.testConnection(config: config) { result in
+        activeTestTask = AIService.testConnection(config: config) { result in
+            guard activeTestID == testID else { return }
+            activeTestTask = nil
             withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                 testResult = result
             }

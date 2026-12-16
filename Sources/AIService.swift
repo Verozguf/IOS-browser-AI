@@ -94,10 +94,11 @@ enum AIService {
         }
     }
 
+    @discardableResult
     static func testConnection(
         config: AIRequestConfig,
         completion: @escaping (ConnectionTestResult) -> Void
-    ) {
+    ) -> URLSessionDataTask? {
         let request: URLRequest
         do {
             request = try buildRequest(
@@ -109,13 +110,16 @@ enum AIService {
             DispatchQueue.main.async {
                 completion(.failure(error.localizedDescription))
             }
-            return
+            return nil
         }
 
         let startedAt = CFAbsoluteTimeGetCurrent()
         let task = session.dataTask(with: request) { data, response, error in
             let elapsedMs = max(1, Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1000))
             DispatchQueue.main.async {
+                if let nsError = error as NSError?, nsError.code == NSURLErrorCancelled {
+                    return
+                }
                 if let error = error {
                     completion(.failure(AIServiceError.network(error).localizedDescription))
                     return
@@ -137,6 +141,7 @@ enum AIService {
             }
         }
         task.resume()
+        return task
     }
 
     static func parseResponse(
@@ -153,7 +158,7 @@ enum AIService {
             throw AIServiceError.invalidResponse
         }
 
-        if let errorMessage = extractAPIError(from: json) {
+        if let errorMessage = extractAPIError(from: json, statusCode: statusCode) {
             throw AIServiceError.apiError(errorMessage)
         }
 
@@ -186,7 +191,8 @@ enum AIService {
         model: String,
         apiKey: String
     ) throws -> URLRequest {
-        let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
+        let normalizedModel = model.hasPrefix("models/") ? String(model.dropFirst("models/".count)) : model
+        let encodedModel = normalizedModel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? normalizedModel
         let urlString = "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent"
         guard let url = URL(string: urlString) else {
             throw AIServiceError.invalidURL
@@ -331,7 +337,7 @@ enum AIService {
 
     // MARK: - Response Parsers
 
-    private static func extractAPIError(from json: [String: Any]) -> String? {
+    private static func extractAPIError(from json: [String: Any], statusCode: Int) -> String? {
         if let errorObj = json["error"] as? [String: Any],
            let message = errorObj["message"] as? String,
            !message.isEmpty {
@@ -340,6 +346,12 @@ enum AIService {
         if let errorString = json["error"] as? String, !errorString.isEmpty {
             return errorString
         }
+
+        let hasValidPayload = json["choices"] != nil || json["candidates"] != nil || json["content"] != nil
+        if (200...299).contains(statusCode) && hasValidPayload {
+            return nil
+        }
+
         if let detail = json["detail"] as? String, !detail.isEmpty {
             return detail
         }

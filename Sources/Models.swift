@@ -107,15 +107,36 @@ struct BookmarkSite: Codable, Identifiable, Equatable, Hashable {
         )
     ]
 
-    static func custom(title: String, urlString: String) -> BookmarkSite {
+    static func normalizedURLKey(_ raw: String) -> String {
+        var key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        while key.hasSuffix("/") {
+            key.removeLast()
+        }
+        return key
+    }
+
+    static func custom(title: String, urlString: String) -> BookmarkSite? {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty, !trimmedURL.isEmpty, !trimmedURL.contains(" ") else {
+            return nil
+        }
+
         let normalizedURL = trimmedURL.contains("://") ? trimmedURL : "https://\(trimmedURL)"
-        let host = URL(string: normalizedURL)?.host?.lowercased() ?? ""
+        guard let url = URL(string: normalizedURL),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host?.lowercased(),
+              !host.isEmpty,
+              host.contains(".") || host == "localhost" else {
+            return nil
+        }
+
         let cleanHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
 
         return BookmarkSite(
             id: "custom_\(UUID().uuidString)",
-            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            title: cleanTitle,
             urlString: normalizedURL,
             iconName: "globe",
             color: .teal,

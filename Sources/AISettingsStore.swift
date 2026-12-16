@@ -228,9 +228,14 @@ final class AISettingsStore: ObservableObject {
 
     // MARK: - Bookmarks & Zoom
 
-    func addBookmark(_ site: BookmarkSite) {
-        guard !bookmarks.contains(where: { $0.urlString.lowercased() == site.urlString.lowercased() }) else { return }
+    @discardableResult
+    func addBookmark(_ site: BookmarkSite) -> Bool {
+        let newKey = BookmarkSite.normalizedURLKey(site.urlString)
+        guard !bookmarks.contains(where: { BookmarkSite.normalizedURLKey($0.urlString) == newKey }) else {
+            return false
+        }
         bookmarks.append(site)
+        return true
     }
 
     func removeBookmark(id: String) {

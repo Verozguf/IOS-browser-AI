@@ -62,15 +62,19 @@ final class WebViewModel: ObservableObject {
     @Published var isOverlayVisible = false
     @Published var answerHistory: [AIAnswerEntry] = []
     @Published var currentHistoryIndex: Int = 0
+    @Published var errorEntry: AIAnswerEntry?
 
-    private let maxHistoryCount = 25
+    private let maxHistoryCount = 15
     private var currentTask: URLSessionDataTask?
     private var activeRequestID = UUID()
-    private var lastSnapshotBase64: String?
+    private var snapshotCache: [UUID: String] = [:]
 
     var currentEntry: AIAnswerEntry? {
-        guard isOverlayVisible,
-              !answerHistory.isEmpty,
+        guard isOverlayVisible else { return nil }
+        if let errorEntry = errorEntry {
+            return errorEntry
+        }
+        guard !answerHistory.isEmpty,
               currentHistoryIndex >= 0,
               currentHistoryIndex < answerHistory.count else {
             return nil
@@ -144,11 +148,6 @@ final class WebViewModel: ObservableObject {
         }
     }
 
-    func applyPageZoom(_ percent: Int) {
-        let clamped = min(max(percent, 70), 150)
-        webView?.pageZoom = CGFloat(clamped) / 100.0
-    }
-
     func clearWebsiteData(completion: @escaping () -> Void) {
         let dataTypes = WKWebsiteDataStore.allWebsiteDataTypes()
         WKWebsiteDataStore.default().removeData(ofTypes: dataTypes, modifiedSince: .distantPast) {
@@ -159,6 +158,27 @@ final class WebViewModel: ObservableObject {
     }
 
     // MARK: - Smart Clipboard Detection (Silent — No Unwanted iOS Paste Prompt)
+    private static let joinCodeHostSuffixes = [
+        "naurok.com.ua",
+        "naurok.ua",
+        "vseosvita.ua",
+        "classtime.com",
+        "kahoot.it",
+        "quizizz.com"
+    ]
+
+    private var isOnJoinCodePlatform: Bool {
+        guard let host = currentURL?.host?.lowercased(), !host.isEmpty else { return false }
+        return Self.joinCodeHostSuffixes.contains { suffix in
+            host == suffix || host.hasSuffix(".\(suffix)")
+        }
+    }
+
+    func ignoreCurrentClipboard() {
+        lastCheckedPasteboardChangeCount = UIPasteboard.general.changeCount
+        clipboardSuggestion = nil
+    }
+
     func checkClipboardIfNeeded() {
         let pasteboard = UIPasteboard.general
         let changeCount = pasteboard.changeCount
@@ -172,13 +192,16 @@ final class WebViewModel: ObservableObject {
 
         pasteboard.detectPatterns(for: [.probableWebURL, .number]) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self,
+                      self.lastCheckedPasteboardChangeCount == changeCount,
+                      !self.isLoadingAI else {
+                    return
+                }
                 switch result {
                 case .success(let patterns):
                     if patterns.contains(.probableWebURL) {
                         self.clipboardSuggestion = .webURL
-                    } else if patterns.contains(.number),
-                              (BookmarkSite.naurok.matches(url: self.currentURL) || BookmarkSite.vseosvita.matches(url: self.currentURL)) {
+                    } else if patterns.contains(.number), self.isOnJoinCodePlatform {
                         self.clipboardSuggestion = .joinCode
                     } else {
                         self.clipboardSuggestion = nil
@@ -251,8 +274,15 @@ final class WebViewModel: ObservableObject {
         guard !answerHistory.isEmpty else { return }
         let target = currentHistoryIndex + delta
         guard target >= 0 && target < answerHistory.count else { return }
+        errorEntry = nil
         currentHistoryIndex = target
         Haptics.selection()
+    }
+
+    func showAnswerHistory() {
+        guard !answerHistory.isEmpty else { return }
+        errorEntry = nil
+        isOverlayVisible = true
     }
 
     // MARK: - AI Analysis & Auto-Fallback
@@ -265,6 +295,7 @@ final class WebViewModel: ObservableObject {
 
     func dismissAnswer() {
         isOverlayVisible = false
+        errorEntry = nil
     }
 
     func analyzeScreen(configs: [AIRequestConfig]) {
@@ -274,6 +305,7 @@ final class WebViewModel: ObservableObject {
 
         currentTask?.cancel()
         clipboardSuggestion = nil
+        errorEntry = nil
         let requestID = UUID()
         activeRequestID = requestID
         isLoadingAI = true
@@ -309,7 +341,6 @@ final class WebViewModel: ObservableObject {
                 let base64Image = imageData.base64EncodedString()
                 DispatchQueue.main.async {
                     guard self.activeRequestID == requestID else { return }
-                    self.lastSnapshotBase64 = base64Image
                     self.executeQueue(
                         base64Image: base64Image,
                         configs: configs,
@@ -322,13 +353,15 @@ final class WebViewModel: ObservableObject {
         }
     }
 
-    func explainMore(configs: [AIRequestConfig]) {
+    func explainMore(for entryID: UUID?, configs: [AIRequestConfig]) {
         let detailedConfigs = configs.map { $0.withDetailedOverride(true) }
         guard let primary = detailedConfigs.first else { return }
 
-        if let cachedSnapshot = lastSnapshotBase64 {
+        if let id = entryID, let cachedSnapshot = snapshotCache[id] {
             guard validatePrimaryConfig(primary) else { return }
             currentTask?.cancel()
+            clipboardSuggestion = nil
+            errorEntry = nil
             let requestID = UUID()
             activeRequestID = requestID
             isLoadingAI = true
@@ -401,7 +434,7 @@ final class WebViewModel: ObservableObject {
                     firstErrorMessage: firstErrorMessage ?? error.localizedDescription
                 )
             } else {
-                presentError(firstErrorMessage ?? error.localizedDescription, config: config)
+                presentError(firstErrorMessage ?? error.localizedDescription, config: configs[0])
             }
             return
         }
@@ -436,7 +469,8 @@ final class WebViewModel: ObservableObject {
                                 provider: config.provider,
                                 isDetailed: config.detailedOverride,
                                 usedFallback: isFallbackAttempt
-                            )
+                            ),
+                            snapshotBase64: base64Image
                         )
                         Haptics.success()
                         return
@@ -456,7 +490,11 @@ final class WebViewModel: ObservableObject {
                         firstErrorMessage: firstErrorMessage ?? attemptError
                     )
                 } else {
-                    self.presentError(firstErrorMessage ?? attemptError ?? AIServiceError.emptyAnswer.localizedDescription, config: configs[0])
+                    let baseMessage = firstErrorMessage ?? attemptError ?? AIServiceError.emptyAnswer.localizedDescription
+                    let finalMessage = configs.count > 1
+                        ? "\(baseMessage)\n(Резервні провайдери також не відповіли)"
+                        : baseMessage
+                    self.presentError(finalMessage, config: configs[0])
                 }
             }
         }
@@ -467,21 +505,26 @@ final class WebViewModel: ObservableObject {
 
     private func presentError(_ message: String, config: AIRequestConfig) {
         isLoadingAI = false
-        appendEntry(
-            AIAnswerEntry(
-                text: message,
-                isError: true,
-                modelBadge: config.badgeText,
-                provider: config.provider
-            )
+        errorEntry = AIAnswerEntry(
+            text: message,
+            isError: true,
+            modelBadge: config.badgeText,
+            provider: config.provider
         )
+        isOverlayVisible = true
         Haptics.error()
     }
 
-    private func appendEntry(_ entry: AIAnswerEntry) {
+    private func appendEntry(_ entry: AIAnswerEntry, snapshotBase64: String) {
+        errorEntry = nil
         answerHistory.append(entry)
+        snapshotCache[entry.id] = snapshotBase64
         if answerHistory.count > maxHistoryCount {
-            answerHistory.removeFirst(answerHistory.count - maxHistoryCount)
+            let overflow = answerHistory.count - maxHistoryCount
+            for item in answerHistory.prefix(overflow) {
+                snapshotCache.removeValue(forKey: item.id)
+            }
+            answerHistory.removeFirst(overflow)
         }
         currentHistoryIndex = answerHistory.count - 1
         isOverlayVisible = true

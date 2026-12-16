@@ -64,6 +64,7 @@ struct ContentView: View {
                     onExplainMore: { triggerExplainMore() },
                     onHistoryPrev: { viewModel.navigateHistory(delta: -1) },
                     onHistoryNext: { viewModel.navigateHistory(delta: 1) },
+                    onCopied: { viewModel.ignoreCurrentClipboard() },
                     onClose: {
                         Haptics.light()
                         viewModel.dismissAnswer()
@@ -106,7 +107,7 @@ struct ContentView: View {
                 onShowLastAnswer: {
                     if !viewModel.answerHistory.isEmpty {
                         Haptics.light()
-                        viewModel.isOverlayVisible = true
+                        viewModel.showAnswerHistory()
                     }
                 },
                 onOpenSettings: {
@@ -126,6 +127,9 @@ struct ContentView: View {
             )
         }
         .onAppear {
+            if viewModel.webView?.url == nil {
+                viewModel.currentURL = initialSiteURL
+            }
             aiSettings.applyIdleTimerSetting()
             viewModel.checkClipboardIfNeeded()
         }
@@ -145,7 +149,10 @@ struct ContentView: View {
 
     private func triggerExplainMore() {
         Haptics.medium()
-        viewModel.explainMore(configs: aiSettings.requestQueue(detailed: true))
+        viewModel.explainMore(
+            for: viewModel.currentEntry?.id,
+            configs: aiSettings.requestQueue(detailed: true)
+        )
     }
 }
 
