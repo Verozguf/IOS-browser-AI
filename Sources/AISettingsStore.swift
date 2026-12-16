@@ -79,6 +79,10 @@ final class AISettingsStore: ObservableObject {
         didSet { defaults.set(stealthShakeEnabled, forKey: Keys.stealthShakeEnabled) }
     }
 
+    @Published var stealthThreeFingerTapEnabled: Bool {
+        didSet { defaults.set(stealthThreeFingerTapEnabled, forKey: Keys.stealthThreeFingerTapEnabled) }
+    }
+
     @Published var stealthHideAIButton: Bool {
         didSet { defaults.set(stealthHideAIButton, forKey: Keys.stealthHideAIButton) }
     }
@@ -113,6 +117,7 @@ final class AISettingsStore: ObservableObject {
         static let desktopModeEnabled = "browser_desktop_mode"
         static let cheatSheetNotes = "app_cheat_sheet_notes"
         static let stealthShakeEnabled = "app_stealth_shake"
+        static let stealthThreeFingerTapEnabled = "app_stealth_three_finger_tap"
         static let stealthHideAIButton = "app_stealth_hide_ai_button"
         static let pageZoomPercent = "browser_page_zoom"
         static let bookmarks = "browser_bookmarks_v1"
@@ -192,6 +197,10 @@ final class AISettingsStore: ObservableObject {
 
         self.stealthShakeEnabled = defaults.object(forKey: Keys.stealthShakeEnabled) != nil
             ? defaults.bool(forKey: Keys.stealthShakeEnabled)
+            : true
+
+        self.stealthThreeFingerTapEnabled = defaults.object(forKey: Keys.stealthThreeFingerTapEnabled) != nil
+            ? defaults.bool(forKey: Keys.stealthThreeFingerTapEnabled)
             : true
 
         self.stealthHideAIButton = defaults.object(forKey: Keys.stealthHideAIButton) != nil

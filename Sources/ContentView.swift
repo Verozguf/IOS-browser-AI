@@ -33,7 +33,7 @@ struct ContentView: View {
     @State private var findQuery = ""
     @State private var showNotes = false
     @State private var isStealthActive = false
-    @State private var lastShakeAt: TimeInterval = 0
+    @State private var lastStealthToggleAt: TimeInterval = 0
 
     var body: some View {
         let lowPower = powerMonitor.isLowPowerMode
@@ -309,8 +309,14 @@ struct ContentView: View {
                         viewModel.showAnswerHistory()
                     }
                 },
+                onEnterStealth: {
+                    enterStealthMode()
+                },
                 onExitStealth: {
                     exitStealthMode()
+                },
+                onToggleStealth: {
+                    toggleStealthMode(debounce: 0.25)
                 },
                 onOpenSettings: {
                     Haptics.light()
@@ -320,6 +326,16 @@ struct ContentView: View {
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .background(
+            ThreeFingerTapWindowInstaller(
+                isEnabled: aiSettings.stealthThreeFingerTapEnabled,
+                onTrigger: {
+                    toggleStealthMode(debounce: 0.35)
+                }
+            )
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+        )
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .settings:
@@ -368,11 +384,6 @@ struct ContentView: View {
                 }
             }
         }
-        .onChange(of: aiSettings.stealthShakeEnabled) { enabled in
-            if !enabled && isStealthActive {
-                exitStealthMode()
-            }
-        }
         .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in
             handleDeviceShake()
         }
@@ -380,9 +391,13 @@ struct ContentView: View {
 
     private func handleDeviceShake() {
         guard aiSettings.stealthShakeEnabled else { return }
+        toggleStealthMode(debounce: 0.65)
+    }
+
+    private func toggleStealthMode(debounce: TimeInterval) {
         let now = Date().timeIntervalSince1970
-        guard now - lastShakeAt > 0.65 else { return }
-        lastShakeAt = now
+        guard now - lastStealthToggleAt > debounce else { return }
+        lastStealthToggleAt = now
 
         if isStealthActive {
             exitStealthMode()
@@ -392,6 +407,7 @@ struct ContentView: View {
     }
 
     private func enterStealthMode() {
+        lastStealthToggleAt = Date().timeIntervalSince1970
         isCroppingRegion = false
         showQuickAsk = false
         activeSheet = nil
@@ -405,6 +421,7 @@ struct ContentView: View {
     }
 
     private func exitStealthMode() {
+        lastStealthToggleAt = Date().timeIntervalSince1970
         withAnimation(powerMonitor.uiSpring) {
             isStealthActive = false
         }
@@ -1093,16 +1110,29 @@ private struct BottomActionBar: View {
     let onToggleNotes: () -> Void
     let onOpenFindInPage: () -> Void
     let onShowLastAnswer: () -> Void
+    let onEnterStealth: () -> Void
     let onExitStealth: () -> Void
+    let onToggleStealth: () -> Void
     let onOpenSettings: () -> Void
+
+    private enum SwipeAxis {
+        case none
+        case horizontal
+        case vertical
+    }
 
     @State private var isHaloPulsing = false
     @State private var swipeOffset: CGFloat = 0
-    @State private var isHorizontalSwipe = false
+    @State private var verticalSwipeOffset: CGFloat = 0
+    @State private var stealthExitOffset: CGFloat = 0
+    @State private var swipeAxis: SwipeAxis = .none
     @State private var didCrossThreshold = false
+    @State private var didCrossStealthThreshold = false
     @State private var swipeDirection: Edge = .trailing
+    @State private var isReloadPressed = false
 
     private let swipeCommitThreshold: CGFloat = 26
+    private let stealthSwipeThreshold: CGFloat = 22
 
     private var activeProvider: AIProvider {
         aiSettings.selectedProvider
@@ -1157,21 +1187,23 @@ private struct BottomActionBar: View {
                 .frame(minWidth: 96, maxWidth: 170, minHeight: 34, maxHeight: 34)
                 .background(Color(uiColor: .secondarySystemFill))
                 .clipShape(Capsule())
+                .offset(y: stealthExitOffset)
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
-                .onLongPressGesture(minimumDuration: 0.65) {
+                .onLongPressGesture(minimumDuration: 0.55) {
                     onExitStealth()
                 }
                 .onTapGesture {
                     Haptics.light()
                     viewModel.reloadOrStop()
                 }
+                .highPriorityGesture(stealthExitSwipeGesture)
                 .transition(.opacity)
             } else {
-                // Center swipeable AI switcher + trigger zone
+                // Center swipeable AI switcher + downward stealth hide trigger
                 VStack(spacing: 4) {
                     aiTriggerButton
-                        .offset(x: swipeOffset)
+                        .offset(x: swipeOffset, y: verticalSwipeOffset)
 
                     providerDotsRow
                 }
@@ -1181,13 +1213,7 @@ private struct BottomActionBar: View {
                 .transition(.opacity)
             }
 
-            navButton(
-                systemName: viewModel.isPageLoading ? "xmark" : "arrow.clockwise",
-                enabled: true,
-                label: viewModel.isPageLoading ? "Зупинити" : "Оновити"
-            ) {
-                viewModel.reloadOrStop()
-            }
+            reloadStealthButton
 
             Button(action: onOpenSettings) {
                 ZStack(alignment: .topTrailing) {
@@ -1225,54 +1251,159 @@ private struct BottomActionBar: View {
         .animation(.easeInOut(duration: 0.16), value: shouldDisguiseCenter)
     }
 
-    private var providerSwipeGesture: some Gesture {
+    private var reloadStealthButton: some View {
+        Image(systemName: viewModel.isPageLoading ? "xmark" : "arrow.clockwise")
+            .font(.system(size: 17, weight: .medium))
+            .foregroundColor(.primary)
+            .frame(width: 36, height: 38)
+            .scaleEffect(isReloadPressed ? 0.86 : 1.0)
+            .opacity(isReloadPressed ? 0.72 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: isReloadPressed)
+            .contentShape(Rectangle())
+            .onLongPressGesture(
+                minimumDuration: 0.45,
+                pressing: { pressing in
+                    isReloadPressed = pressing
+                },
+                perform: {
+                    onToggleStealth()
+                }
+            )
+            .onTapGesture {
+                Haptics.light()
+                viewModel.reloadOrStop()
+            }
+            .accessibilityLabel(viewModel.isPageLoading ? "Зупинити" : "Оновити (утримання — Стелс)")
+    }
+
+    private var stealthExitSwipeGesture: some Gesture {
         DragGesture(minimumDistance: 14)
             .onChanged { value in
-                guard !viewModel.isLoadingAI else { return }
+                let dy = value.translation.height
+                let dx = value.translation.width
+                guard dy < 0, abs(dy) > abs(dx) * 1.15 else { return }
 
-                if !isHorizontalSwipe {
-                    guard abs(value.translation.width) > abs(value.translation.height) * 1.15 else {
-                        return
-                    }
-                    isHorizontalSwipe = true
-                }
-
-                let newDirection: Edge = value.translation.width < 0 ? .trailing : .leading
-                if swipeDirection != newDirection {
-                    swipeDirection = newDirection
-                }
-
-                let damped = value.translation.width * 0.38
-                swipeOffset = min(max(damped, -18), 18)
-
-                let crossed = abs(value.translation.width) >= swipeCommitThreshold
-                if crossed && !didCrossThreshold {
-                    didCrossThreshold = true
+                stealthExitOffset = max(dy * 0.35, -10)
+                if dy <= -stealthSwipeThreshold && !didCrossStealthThreshold {
+                    didCrossStealthThreshold = true
                     Haptics.selection()
-                } else if !crossed && abs(value.translation.width) < 16 {
-                    didCrossThreshold = false
+                } else if dy > -14 {
+                    didCrossStealthThreshold = false
                 }
             }
             .onEnded { value in
                 defer {
-                    isHorizontalSwipe = false
-                    didCrossThreshold = false
-                    withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
-                        swipeOffset = 0
+                    didCrossStealthThreshold = false
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                        stealthExitOffset = 0
+                    }
+                }
+                let dy = value.translation.height
+                let dx = value.translation.width
+                let predictedY = value.predictedEndTranslation.height
+                guard abs(dy) > abs(dx) * 1.1 else { return }
+                if dy <= -stealthSwipeThreshold || predictedY <= -44 {
+                    onExitStealth()
+                }
+            }
+    }
+
+    private var providerSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .onChanged { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+
+                if swipeAxis == .none {
+                    if abs(dy) > abs(dx) * 1.2 {
+                        swipeAxis = .vertical
+                    } else if abs(dx) >= abs(dy) * 1.1 {
+                        guard !viewModel.isLoadingAI else { return }
+                        swipeAxis = .horizontal
+                    } else {
+                        return
                     }
                 }
 
-                guard !viewModel.isLoadingAI, isHorizontalSwipe else { return }
+                switch swipeAxis {
+                case .horizontal:
+                    guard !viewModel.isLoadingAI else { return }
+                    let newDirection: Edge = dx < 0 ? .trailing : .leading
+                    if swipeDirection != newDirection {
+                        swipeDirection = newDirection
+                    }
 
-                let dx = value.translation.width
-                let predicted = value.predictedEndTranslation.width
+                    let damped = dx * 0.38
+                    swipeOffset = min(max(damped, -18), 18)
 
-                if dx <= -swipeCommitThreshold || predicted <= -60 {
-                    if !didCrossThreshold { Haptics.selection() }
-                    stepProvider(by: 1)
-                } else if dx >= swipeCommitThreshold || predicted >= 60 {
-                    if !didCrossThreshold { Haptics.selection() }
-                    stepProvider(by: -1)
+                    let crossed = abs(dx) >= swipeCommitThreshold
+                    if crossed && !didCrossThreshold {
+                        didCrossThreshold = true
+                        Haptics.selection()
+                    } else if !crossed && abs(dx) < 16 {
+                        didCrossThreshold = false
+                    }
+
+                case .vertical:
+                    if !isStealthActive && dy > 0 {
+                        verticalSwipeOffset = min(dy * 0.35, 11)
+                        if dy >= stealthSwipeThreshold && !didCrossStealthThreshold {
+                            didCrossStealthThreshold = true
+                            Haptics.selection()
+                        } else if dy < 14 {
+                            didCrossStealthThreshold = false
+                        }
+                    } else if isStealthActive && dy < 0 {
+                        verticalSwipeOffset = max(dy * 0.35, -11)
+                        if dy <= -stealthSwipeThreshold && !didCrossStealthThreshold {
+                            didCrossStealthThreshold = true
+                            Haptics.selection()
+                        } else if dy > -14 {
+                            didCrossStealthThreshold = false
+                        }
+                    }
+
+                case .none:
+                    break
+                }
+            }
+            .onEnded { value in
+                let finishedAxis = swipeAxis
+                defer {
+                    swipeAxis = .none
+                    didCrossThreshold = false
+                    didCrossStealthThreshold = false
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                        swipeOffset = 0
+                        verticalSwipeOffset = 0
+                    }
+                }
+
+                switch finishedAxis {
+                case .horizontal:
+                    guard !viewModel.isLoadingAI else { return }
+                    let dx = value.translation.width
+                    let predicted = value.predictedEndTranslation.width
+
+                    if dx <= -swipeCommitThreshold || predicted <= -60 {
+                        if !didCrossThreshold { Haptics.selection() }
+                        stepProvider(by: 1)
+                    } else if dx >= swipeCommitThreshold || predicted >= 60 {
+                        if !didCrossThreshold { Haptics.selection() }
+                        stepProvider(by: -1)
+                    }
+
+                case .vertical:
+                    let dy = value.translation.height
+                    let predictedY = value.predictedEndTranslation.height
+                    if !isStealthActive && (dy >= stealthSwipeThreshold || predictedY >= 46) {
+                        onEnterStealth()
+                    } else if isStealthActive && (dy <= -stealthSwipeThreshold || predictedY <= -46) {
+                        onExitStealth()
+                    }
+
+                case .none:
+                    break
                 }
             }
     }
@@ -1479,6 +1610,13 @@ private struct BottomActionBar: View {
 
             Button(action: onOpenFindInPage) {
                 Label("Знайти на сторінці", systemImage: "magnifyingglass")
+            }
+
+            Button(action: onToggleStealth) {
+                Label(
+                    isStealthActive ? "Вийти зі стелсу" : "Сховати ШІ (Стелс)",
+                    systemImage: isStealthActive ? "eye.fill" : "eye.slash.fill"
+                )
             }
 
             Divider()

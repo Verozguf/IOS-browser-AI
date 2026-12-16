@@ -727,20 +727,45 @@ struct SettingsSheetView: View {
                 }
             }
 
-            Toggle(isOn: $aiSettings.stealthShakeEnabled) {
+            Toggle(isOn: $aiSettings.stealthThreeFingerTapEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Label("Стелс-режим (струшування)", systemImage: "eye.slash.fill")
+                    Label("Стелс: тап трьома пальцями", systemImage: "hand.tap.fill")
                         .font(.system(size: 14, weight: .medium))
-                    Text("Струсіть iPhone, щоб миттєво сховати ШІ та шпаргалку. Повторно — повернути назад.")
+                    Text("Торкніться екрана 3 пальцями будь-де, щоб непомітно сховати або повернути ШІ й шпаргалку.")
                         .font(.system(size: 11.5))
                         .foregroundColor(.secondary)
                 }
             }
 
-            if aiSettings.stealthShakeEnabled {
-                Toggle("Маскувати кнопку ШІ в стелсі", isOn: $aiSettings.stealthHideAIButton)
-                    .font(.system(size: 13.5))
+            Toggle(isOn: $aiSettings.stealthShakeEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Стелс: струшування iPhone", systemImage: "iphone.radiowaves.left.and.right")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Додатковий спосіб. Можна вимкнути, щоб не привертати увагу рухом телефона.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
             }
+
+            Toggle(isOn: $aiSettings.stealthHideAIButton) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Маскувати кнопку ШІ в стелсі", systemImage: "eye.slash.fill")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("У стелсі замінює кнопку ШІ на нейтральну адресу сайту внизу.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Непомітні жести одним пальцем (завжди активні):")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.primary)
+                Text("• Свайп вниз по кнопці ШІ — миттєво сховати\n• Свайп вгору або утримання плашки внизу — повернути\n• Утримання кнопки «↻» (Оновити) — сховати / повернути")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.vertical, 2)
 
             Button(role: .destructive, action: { showClearAlert = true }) {
                 HStack {
