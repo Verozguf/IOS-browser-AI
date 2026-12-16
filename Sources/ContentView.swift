@@ -566,7 +566,7 @@ private struct BottomActionBar: View {
             }
             .foregroundColor(.white)
             .padding(.horizontal, 10)
-            .frame(minWidth: 96, maxWidth: 156, height: 36)
+            .frame(minWidth: 96, maxWidth: 156, minHeight: 36, maxHeight: 36)
             .background(
                 LinearGradient(
                     colors: aiButtonGradient,
