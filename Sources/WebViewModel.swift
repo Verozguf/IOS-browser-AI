@@ -102,18 +102,23 @@ final class WebViewModel: ObservableObject {
         aiIsError = false
     }
 
-    func analyzeScreen(
-        apiKey: String,
-        model: GeminiModelOption,
-        quality: ImageQualityOption,
-        concise: Bool
-    ) {
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else {
+    func analyzeScreen(config: AIRequestConfig) {
+        if config.provider.requiresAPIKey && config.apiKey.isEmpty {
             aiIsError = true
-            aiAnswer = "Спочатку введіть Gemini API ключ у налаштуваннях."
+            aiAnswer = AIServiceError.missingAPIKey(config.provider).localizedDescription
             return
         }
+        if config.provider == .custom && config.customEndpoint.isEmpty {
+            aiIsError = true
+            aiAnswer = AIServiceError.missingCustomEndpoint.localizedDescription
+            return
+        }
+        if config.modelID.isEmpty {
+            aiIsError = true
+            aiAnswer = AIServiceError.missingModelID.localizedDescription
+            return
+        }
+
         guard let webView = webView else { return }
 
         currentTask?.cancel()
@@ -122,10 +127,10 @@ final class WebViewModel: ObservableObject {
         isLoadingAI = true
         aiIsError = false
 
-        let config = WKSnapshotConfiguration()
-        config.afterScreenUpdates = false
+        let snapshotConfig = WKSnapshotConfiguration()
+        snapshotConfig.afterScreenUpdates = false
 
-        webView.takeSnapshot(with: config) { [weak self] image, error in
+        webView.takeSnapshot(with: snapshotConfig) { [weak self] image, _ in
             guard let self = self else { return }
             guard let image = image else {
                 DispatchQueue.main.async {
@@ -137,11 +142,10 @@ final class WebViewModel: ObservableObject {
                 return
             }
 
-            // Resize and encode off the main thread to keep UI fluid and minimize upload latency
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self = self else { return }
-                let optimizedImage = Self.downscaleImage(image, maxDimension: quality.maxDimension)
-                guard let imageData = optimizedImage.jpegData(compressionQuality: quality.jpegCompression) else {
+                let optimizedImage = Self.downscaleImage(image, maxDimension: config.quality.maxDimension)
+                guard let imageData = optimizedImage.jpegData(compressionQuality: config.quality.jpegCompression) else {
                     DispatchQueue.main.async {
                         guard self.activeRequestID == requestID else { return }
                         self.isLoadingAI = false
@@ -152,13 +156,7 @@ final class WebViewModel: ObservableObject {
                 }
 
                 let base64Image = imageData.base64EncodedString()
-                self.sendToGemini(
-                    base64Image: base64Image,
-                    apiKey: trimmedKey,
-                    model: model,
-                    concise: concise,
-                    requestID: requestID
-                )
+                self.dispatchAIRequest(base64Image: base64Image, config: config, requestID: requestID)
             }
         }
     }
@@ -188,49 +186,23 @@ final class WebViewModel: ObservableObject {
         }
     }
 
-    private func sendToGemini(
+    private func dispatchAIRequest(
         base64Image: String,
-        apiKey: String,
-        model: GeminiModelOption,
-        concise: Bool,
+        config: AIRequestConfig,
         requestID: UUID
     ) {
-        let urlString = "https://generativelanguage.googleapis.com/v1beta/models/\(model.rawValue):generateContent?key=\(apiKey)"
-        guard let url = URL(string: urlString) else {
+        let request: URLRequest
+        do {
+            request = try AIService.buildRequest(base64Image: base64Image, config: config)
+        } catch {
             DispatchQueue.main.async {
                 guard self.activeRequestID == requestID else { return }
                 self.isLoadingAI = false
                 self.aiIsError = true
-                self.aiAnswer = "Некоректний URL API."
+                self.aiAnswer = error.localizedDescription
             }
             return
         }
-
-        let prompt = concise
-            ? "На скріншоті тест або завдання. Дай тільки правильну відповідь максимально коротко, без зайвих пояснень."
-            : "На скріншоті тест або завдання. Вкажи правильну відповідь та дуже коротке пояснення (1–2 речення)."
-
-        let body: [String: Any] = [
-            "contents": [
-                [
-                    "parts": [
-                        ["text": prompt],
-                        [
-                            "inline_data": [
-                                "mime_type": "image/jpeg",
-                                "data": base64Image
-                            ]
-                        ]
-                    ]
-                ]
-            ]
-        ]
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 30
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         let task = URLSession.shared.dataTask(with: request) { [weak self] data, _, error in
             DispatchQueue.main.async {
@@ -244,44 +216,24 @@ final class WebViewModel: ObservableObject {
 
                 if let error = error {
                     self.aiIsError = true
-                    self.aiAnswer = "Помилка мережі: \(error.localizedDescription)"
+                    self.aiAnswer = AIServiceError.network(error).localizedDescription
                     return
                 }
 
-                guard let data = data,
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                guard let data = data else {
                     self.aiIsError = true
-                    self.aiAnswer = "Помилка обробки відповіді API."
+                    self.aiAnswer = AIServiceError.invalidResponse.localizedDescription
                     return
                 }
 
-                if let apiError = json["error"] as? [String: Any],
-                   let message = apiError["message"] as? String {
+                do {
+                    let answerText = try AIService.parseResponse(data: data, provider: config.provider)
+                    self.aiIsError = false
+                    self.aiAnswer = answerText
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                } catch {
                     self.aiIsError = true
-                    self.aiAnswer = "Помилка API: \(message)"
-                    return
-                }
-
-                if let candidates = json["candidates"] as? [[String: Any]],
-                   let content = candidates.first?["content"] as? [String: Any],
-                   let parts = content["parts"] as? [[String: Any]] {
-                    let answerText = parts
-                        .filter { ($0["thought"] as? Bool) != true }
-                        .compactMap { $0["text"] as? String }
-                        .joined(separator: "\n")
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-
-                    if !answerText.isEmpty {
-                        self.aiIsError = false
-                        self.aiAnswer = answerText
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    } else {
-                        self.aiIsError = true
-                        self.aiAnswer = "Не вдалося отримати відповідь від ШІ."
-                    }
-                } else {
-                    self.aiIsError = true
-                    self.aiAnswer = "Не вдалося отримати відповідь від ШІ."
+                    self.aiAnswer = error.localizedDescription
                 }
             }
         }

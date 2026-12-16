@@ -1,0 +1,333 @@
+import Foundation
+
+enum AIServiceError: LocalizedError {
+    case missingAPIKey(AIProvider)
+    case missingCustomEndpoint
+    case missingModelID
+    case invalidURL
+    case network(Error)
+    case invalidResponse
+    case apiError(String)
+    case emptyAnswer
+
+    var errorDescription: String? {
+        switch self {
+        case .missingAPIKey(let provider):
+            return "Спочатку введіть API ключ для \(provider.displayName) у налаштуваннях."
+        case .missingCustomEndpoint:
+            return "Вкажіть URL сервера для Custom API у налаштуваннях."
+        case .missingModelID:
+            return "Вкажіть назву моделі (Model ID) у налаштуваннях."
+        case .invalidURL:
+            return "Некоректний URL API."
+        case .network(let error):
+            return "Помилка мережі: \(error.localizedDescription)"
+        case .invalidResponse:
+            return "Помилка обробки відповіді API."
+        case .apiError(let message):
+            return "Помилка API: \(message)"
+        case .emptyAnswer:
+            return "Не вдалося отримати відповідь від ШІ."
+        }
+    }
+}
+
+enum AIService {
+    static func buildRequest(
+        base64Image: String,
+        config: AIRequestConfig
+    ) throws -> URLRequest {
+        let model = config.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !model.isEmpty else { throw AIServiceError.missingModelID }
+
+        let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if config.provider.requiresAPIKey && key.isEmpty {
+            throw AIServiceError.missingAPIKey(config.provider)
+        }
+
+        let prompt = config.concise
+            ? "На скріншоті тест або завдання. Дай тільки правильну відповідь максимально коротко, без зайвих пояснень."
+            : "На скріншоті тест або завдання. Вкажи правильну відповідь та дуже коротке пояснення (1–2 речення)."
+
+        switch config.provider {
+        case .gemini:
+            return try buildGeminiRequest(base64Image: base64Image, prompt: prompt, model: model, apiKey: key)
+        case .anthropic:
+            return try buildAnthropicRequest(base64Image: base64Image, prompt: prompt, model: model, apiKey: key)
+        case .openrouter, .groq, .openai, .custom:
+            return try buildOpenAICompatibleRequest(
+                provider: config.provider,
+                customEndpoint: config.customEndpoint,
+                base64Image: base64Image,
+                prompt: prompt,
+                model: model,
+                apiKey: key
+            )
+        }
+    }
+
+    static func parseResponse(data: Data, provider: AIProvider) throws -> String {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AIServiceError.invalidResponse
+        }
+
+        if let errorMessage = extractAPIError(from: json) {
+            throw AIServiceError.apiError(errorMessage)
+        }
+
+        let rawText: String?
+        switch provider {
+        case .gemini:
+            rawText = parseGeminiText(from: json)
+        case .anthropic:
+            rawText = parseAnthropicText(from: json)
+        case .openrouter, .groq, .openai, .custom:
+            rawText = parseOpenAICompatibleText(from: json)
+        }
+
+        guard let cleaned = rawText.map(cleanReasoningTags)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !cleaned.isEmpty else {
+            throw AIServiceError.emptyAnswer
+        }
+        return cleaned
+    }
+
+    // MARK: - Request Builders
+
+    private static func buildGeminiRequest(
+        base64Image: String,
+        prompt: String,
+        model: String,
+        apiKey: String
+    ) throws -> URLRequest {
+        let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
+        let urlString = "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent?key=\(apiKey)"
+        guard let url = URL(string: urlString) else {
+            throw AIServiceError.invalidURL
+        }
+
+        let body: [String: Any] = [
+            "contents": [
+                [
+                    "parts": [
+                        ["text": prompt],
+                        [
+                            "inline_data": [
+                                "mime_type": "image/jpeg",
+                                "data": base64Image
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 35
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    private static func buildOpenAICompatibleRequest(
+        provider: AIProvider,
+        customEndpoint: String,
+        base64Image: String,
+        prompt: String,
+        model: String,
+        apiKey: String
+    ) throws -> URLRequest {
+        let endpointString: String
+        if provider == .custom {
+            let normalized = normalizeCustomEndpoint(customEndpoint)
+            guard !normalized.isEmpty else {
+                throw AIServiceError.missingCustomEndpoint
+            }
+            endpointString = normalized
+        } else if let fixed = provider.endpointURLString {
+            endpointString = fixed
+        } else {
+            throw AIServiceError.invalidURL
+        }
+
+        guard let url = URL(string: endpointString),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else {
+            throw AIServiceError.invalidURL
+        }
+
+        let body: [String: Any] = [
+            "model": model,
+            "messages": [
+                [
+                    "role": "user",
+                    "content": [
+                        ["type": "text", "text": prompt],
+                        [
+                            "type": "image_url",
+                            "image_url": [
+                                "url": "data:image/jpeg;base64,\(base64Image)"
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 35
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !apiKey.isEmpty {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
+        if provider == .openrouter {
+            request.setValue("https://github.com/Verozguf/IOS-browser-AI", forHTTPHeaderField: "HTTP-Referer")
+            request.setValue("BypassBrowser", forHTTPHeaderField: "X-Title")
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    private static func buildAnthropicRequest(
+        base64Image: String,
+        prompt: String,
+        model: String,
+        apiKey: String
+    ) throws -> URLRequest {
+        guard let urlString = AIProvider.anthropic.endpointURLString,
+              let url = URL(string: urlString) else {
+            throw AIServiceError.invalidURL
+        }
+
+        let body: [String: Any] = [
+            "model": model,
+            "max_tokens": 1024,
+            "messages": [
+                [
+                    "role": "user",
+                    "content": [
+                        [
+                            "type": "image",
+                            "source": [
+                                "type": "base64",
+                                "media_type": "image/jpeg",
+                                "data": base64Image
+                            ]
+                        ],
+                        [
+                            "type": "text",
+                            "text": prompt
+                        ]
+                    ]
+                ]
+            ]
+        ]
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 35
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    // MARK: - Response Parsers
+
+    private static func extractAPIError(from json: [String: Any]) -> String? {
+        if let errorObj = json["error"] as? [String: Any],
+           let message = errorObj["message"] as? String,
+           !message.isEmpty {
+            return message
+        }
+        if let errorString = json["error"] as? String, !errorString.isEmpty {
+            return errorString
+        }
+        if let detail = json["detail"] as? String, !detail.isEmpty {
+            return detail
+        }
+        return nil
+    }
+
+    private static func parseGeminiText(from json: [String: Any]) -> String? {
+        guard let candidates = json["candidates"] as? [[String: Any]],
+              let content = candidates.first?["content"] as? [String: Any],
+              let parts = content["parts"] as? [[String: Any]] else {
+            return nil
+        }
+
+        let joined = parts
+            .filter { ($0["thought"] as? Bool) != true }
+            .compactMap { $0["text"] as? String }
+            .joined(separator: "\n")
+        return joined.isEmpty ? nil : joined
+    }
+
+    private static func parseOpenAICompatibleText(from json: [String: Any]) -> String? {
+        guard let choices = json["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any] else {
+            return nil
+        }
+
+        if let text = message["content"] as? String {
+            return text
+        }
+
+        if let contentParts = message["content"] as? [[String: Any]] {
+            let joined = contentParts
+                .filter { ($0["type"] as? String) == "text" || $0["type"] == nil }
+                .compactMap { $0["text"] as? String }
+                .joined(separator: "\n")
+            return joined.isEmpty ? nil : joined
+        }
+
+        return nil
+    }
+
+    private static func parseAnthropicText(from json: [String: Any]) -> String? {
+        guard let contentBlocks = json["content"] as? [[String: Any]] else {
+            return nil
+        }
+
+        let joined = contentBlocks
+            .filter { ($0["type"] as? String) == "text" }
+            .compactMap { $0["text"] as? String }
+            .joined(separator: "\n")
+        return joined.isEmpty ? nil : joined
+    }
+
+    // MARK: - Helpers
+
+    private static func normalizeCustomEndpoint(_ raw: String) -> String {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        if !trimmed.contains("://") {
+            trimmed = "https://\(trimmed)"
+        }
+        while trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+
+        if trimmed.hasSuffix("/chat/completions") {
+            return trimmed
+        }
+        if trimmed.hasSuffix("/v1") {
+            return "\(trimmed)/chat/completions"
+        }
+        return trimmed
+    }
+
+    private static func cleanReasoningTags(_ text: String) -> String {
+        // Strip <think>...</think> blocks emitted by some OpenRouter / open-weight reasoning models
+        let pattern = "(?s)<think>.*?</think>"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
+            return text
+        }
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
+    }
+}

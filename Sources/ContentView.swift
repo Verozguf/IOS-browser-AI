@@ -3,28 +3,12 @@ import UIKit
 
 struct ContentView: View {
     @StateObject private var viewModel = WebViewModel()
-
-    @AppStorage("gemini_api_key") private var apiKey = ""
-    @AppStorage("gemini_model") private var selectedModelRaw = GeminiModelOption.flash35Lite.rawValue
-    @AppStorage("ai_image_quality") private var selectedQualityRaw = ImageQualityOption.balanced.rawValue
-    @AppStorage("ai_concise_mode") private var conciseMode = true
+    @StateObject private var aiSettings = AISettingsStore()
 
     @State private var showSettings = false
     @State private var isTopBarCollapsed = false
     @State private var isEditingURL = false
     @State private var urlInput = ""
-
-    private var selectedModel: GeminiModelOption {
-        GeminiModelOption(rawValue: selectedModelRaw) ?? .flash35Lite
-    }
-
-    private var selectedQuality: ImageQualityOption {
-        ImageQualityOption(rawValue: selectedQualityRaw) ?? .balanced
-    }
-
-    private var hasAPIKey: Bool {
-        !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -58,7 +42,7 @@ struct ContentView: View {
                     isLoading: viewModel.isLoadingAI,
                     answer: viewModel.aiAnswer,
                     isError: viewModel.aiIsError,
-                    modelName: selectedModel.shortName,
+                    modelName: aiSettings.activeRequestConfig.badgeText,
                     onCancel: {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         viewModel.cancelAIRequest()
@@ -73,8 +57,8 @@ struct ContentView: View {
 
             BottomActionBar(
                 viewModel: viewModel,
+                aiSettings: aiSettings,
                 isTopBarCollapsed: isTopBarCollapsed,
-                hasAPIKey: hasAPIKey,
                 onExpandTopBar: {
                     withAnimation(.easeInOut(duration: 0.22)) {
                         isTopBarCollapsed = false
@@ -91,10 +75,7 @@ struct ContentView: View {
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .sheet(isPresented: $showSettings) {
             SettingsSheetView(
-                apiKey: $apiKey,
-                selectedModelRaw: $selectedModelRaw,
-                selectedQualityRaw: $selectedQualityRaw,
-                conciseMode: $conciseMode,
+                aiSettings: aiSettings,
                 onClearCache: { completion in
                     viewModel.clearWebsiteData(completion: completion)
                 }
@@ -105,12 +86,7 @@ struct ContentView: View {
     private func triggerAIAnalysis() {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         isEditingURL = false
-        viewModel.analyzeScreen(
-            apiKey: apiKey,
-            model: selectedModel,
-            quality: selectedQuality,
-            concise: conciseMode
-        )
+        viewModel.analyzeScreen(config: aiSettings.activeRequestConfig)
     }
 }
 
@@ -303,11 +279,15 @@ private struct PageProgressBar: View {
 
 private struct BottomActionBar: View {
     @ObservedObject var viewModel: WebViewModel
+    @ObservedObject var aiSettings: AISettingsStore
     let isTopBarCollapsed: Bool
-    let hasAPIKey: Bool
     let onExpandTopBar: () -> Void
     let onAnalyze: () -> Void
     let onOpenSettings: () -> Void
+
+    private var activeProvider: AIProvider {
+        aiSettings.selectedProvider
+    }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -358,7 +338,7 @@ private struct BottomActionBar: View {
                         .foregroundColor(.primary)
                         .frame(width: 40, height: 38)
 
-                    if !hasAPIKey {
+                    if !aiSettings.isActiveProviderConfigured {
                         Circle()
                             .fill(Color.orange)
                             .frame(width: 8, height: 8)
@@ -401,6 +381,17 @@ private struct BottomActionBar: View {
         .accessibilityLabel(label)
     }
 
+    private var aiButtonGradient: [Color] {
+        switch activeProvider {
+        case .gemini: return [Color.indigo, Color.purple]
+        case .openrouter: return [Color.blue, Color.indigo]
+        case .groq: return [Color.orange, Color.red.opacity(0.85)]
+        case .openai: return [Color.green, Color.teal]
+        case .anthropic: return [Color(red: 0.85, green: 0.45, blue: 0.25), Color(red: 0.72, green: 0.34, blue: 0.20)]
+        case .custom: return [Color.blue, Color.cyan]
+        }
+    }
+
     private var aiTriggerButton: some View {
         Button(action: onAnalyze) {
             HStack(spacing: 6) {
@@ -409,39 +400,54 @@ private struct BottomActionBar: View {
                         .progressViewStyle(CircularProgressViewStyle(tint: .white))
                         .scaleEffect(0.85)
                 } else {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 15, weight: .semibold))
+                    Image(systemName: activeProvider.iconName)
+                        .font(.system(size: 14, weight: .semibold))
                 }
                 Text(viewModel.isLoadingAI ? "Аналіз..." : "ШІ")
                     .font(.system(size: 15, weight: .semibold))
             }
             .foregroundColor(.white)
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 18)
             .frame(height: 38)
             .background(
                 LinearGradient(
-                    colors: [Color.indigo, Color.purple],
+                    colors: aiButtonGradient,
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
             )
             .clipShape(Capsule())
-            .shadow(color: Color.purple.opacity(0.3), radius: 6, x: 0, y: 3)
+            .shadow(color: activeProvider.accentColor.opacity(0.3), radius: 6, x: 0, y: 3)
         }
         .buttonStyle(.plain)
         .disabled(viewModel.isLoadingAI)
         .opacity(viewModel.isLoadingAI ? 0.85 : 1.0)
-        .accessibilityLabel("Запитати ШІ")
+        .contextMenu {
+            ForEach(AIProvider.allCases) { provider in
+                Button(action: {
+                    aiSettings.selectedProvider = provider
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }) {
+                    let configuredMark = aiSettings.isConfigured(provider: provider) ? " ✓" : ""
+                    Label(
+                        "\(provider.displayName)\(configuredMark)",
+                        systemImage: provider == activeProvider ? "checkmark.circle.fill" : provider.iconName
+                    )
+                }
+            }
+            Divider()
+            Button(action: onOpenSettings) {
+                Label("Налаштування ШІ...", systemImage: "gearshape")
+            }
+        }
+        .accessibilityLabel("Запитати ШІ (\(activeProvider.displayName))")
     }
 }
 
 // MARK: - Settings Sheet
 
 private struct SettingsSheetView: View {
-    @Binding var apiKey: String
-    @Binding var selectedModelRaw: String
-    @Binding var selectedQualityRaw: String
-    @Binding var conciseMode: Bool
+    @ObservedObject var aiSettings: AISettingsStore
     let onClearCache: (@escaping () -> Void) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -449,31 +455,71 @@ private struct SettingsSheetView: View {
     @State private var showClearAlert = false
     @State private var cacheCleared = false
 
-    private var hasKey: Bool {
-        !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var provider: AIProvider {
+        aiSettings.selectedProvider
+    }
+
+    private var currentKey: String {
+        aiSettings.apiKey(for: provider)
+    }
+
+    private var currentModel: String {
+        aiSettings.rawModelID(for: provider)
     }
 
     var body: some View {
         NavigationView {
             Form {
                 Section(
-                    header: Text("Gemini API ключ"),
-                    footer: Text("Ключ зберігається лише локально на вашому пристрої. Безкоштовний ключ можна створити в Google AI Studio.")
+                    header: Text("Провайдер ШІ"),
+                    footer: Text("Підказка: утримуйте кнопку «ШІ» на нижній панелі, щоб швидко перемикати провайдерів без відкриття налаштувань.")
+                ) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(AIProvider.allCases) { item in
+                                providerChip(for: item)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+
+                Section(
+                    header: Text("Підключення (\(provider.displayName))"),
+                    footer: Text(provider.keyFooterHint)
                 ) {
                     HStack(spacing: 8) {
-                        Image(systemName: hasKey ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundColor(hasKey ? .green : .orange)
-                        Text(hasKey ? "Ключ збережено" : "Ключ не вказано")
+                        let ready = aiSettings.isConfigured(provider: provider)
+                        Image(systemName: ready ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundColor(ready ? .green : .orange)
+                        Text(connectionStatusText(ready: ready))
                             .font(.system(size: 14, weight: .medium))
-                            .foregroundColor(hasKey ? .primary : .orange)
+                            .foregroundColor(ready ? .primary : .orange)
+                    }
+
+                    if provider == .custom {
+                        HStack(spacing: 8) {
+                            TextField("https://api.example.com/v1/chat/completions", text: $aiSettings.customEndpoint)
+                                .keyboardType(.URL)
+                                .textInputAutocapitalization(.never)
+                                .disableAutocorrection(true)
+
+                            if !aiSettings.customEndpoint.isEmpty {
+                                Button(action: { aiSettings.customEndpoint = "" }) {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundColor(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
 
                     HStack(spacing: 8) {
                         Group {
                             if revealKey {
-                                TextField("Вставте API ключ", text: $apiKey)
+                                TextField(provider.keyPlaceholder, text: aiSettings.apiKeyBinding(for: provider))
                             } else {
-                                SecureField("Вставте API ключ", text: $apiKey)
+                                SecureField(provider.keyPlaceholder, text: aiSettings.apiKeyBinding(for: provider))
                             }
                         }
                         .textInputAutocapitalization(.never)
@@ -488,14 +534,14 @@ private struct SettingsSheetView: View {
 
                     HStack(spacing: 12) {
                         Button(action: pasteKey) {
-                            Label("Вставити", systemImage: "doc.on.clipboard")
+                            Label("Вставити ключ", systemImage: "doc.on.clipboard")
                                 .font(.system(size: 14, weight: .medium))
                         }
                         .buttonStyle(.borderless)
 
-                        if !apiKey.isEmpty {
+                        if !currentKey.isEmpty {
                             Spacer()
-                            Button(role: .destructive, action: { apiKey = "" }) {
+                            Button(role: .destructive, action: { aiSettings.setAPIKey("", for: provider) }) {
                                 Label("Очистити", systemImage: "trash")
                                     .font(.system(size: 14, weight: .medium))
                             }
@@ -503,10 +549,10 @@ private struct SettingsSheetView: View {
                         }
                     }
 
-                    if let studioURL = URL(string: "https://aistudio.google.com/apikey") {
-                        Link(destination: studioURL) {
+                    if let url = provider.consoleURL, let title = provider.consoleTitle {
+                        Link(destination: url) {
                             HStack {
-                                Label("Відкрити Google AI Studio", systemImage: "key.fill")
+                                Label("Відкрити \(title)", systemImage: "key.fill")
                                 Spacer()
                                 Image(systemName: "arrow.up.right.square")
                                     .foregroundColor(.secondary)
@@ -515,23 +561,26 @@ private struct SettingsSheetView: View {
                     }
                 }
 
-                Section(header: Text("Модель ШІ")) {
-                    ForEach(GeminiModelOption.allCases) { option in
+                Section(
+                    header: Text("Модель (\(provider.displayName))"),
+                    footer: Text("Можна обрати готову модель або вручну ввести будь-який актуальний Model ID із підтримкою зображень (Vision).")
+                ) {
+                    ForEach(provider.presets) { preset in
                         Button(action: {
-                            selectedModelRaw = option.rawValue
+                            aiSettings.setModelID(preset.id, for: provider)
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         }) {
                             HStack(spacing: 10) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(option.displayName)
+                                    Text(preset.displayName)
                                         .font(.system(size: 15, weight: .medium))
                                         .foregroundColor(.primary)
-                                    Text(option.subtitle)
+                                    Text(preset.subtitle)
                                         .font(.system(size: 12))
                                         .foregroundColor(.secondary)
                                 }
                                 Spacer()
-                                if selectedModelRaw == option.rawValue {
+                                if currentModel == preset.id {
                                     Image(systemName: "checkmark")
                                         .font(.system(size: 14, weight: .semibold))
                                         .foregroundColor(.accentColor)
@@ -541,20 +590,31 @@ private struct SettingsSheetView: View {
                         }
                         .buttonStyle(.plain)
                     }
+
+                    HStack(spacing: 8) {
+                        Text("Model ID")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(.secondary)
+                        TextField(provider.defaultModelID, text: aiSettings.modelIDBinding(for: provider))
+                            .font(.system(size: 14, design: .monospaced))
+                            .multilineTextAlignment(.trailing)
+                            .textInputAutocapitalization(.never)
+                            .disableAutocorrection(true)
+                    }
                 }
 
                 Section(
                     header: Text("Оптимізація відповідей"),
                     footer: Text("Менша якість прискорює відправку скріншота на мобільному інтернеті. «Чітко» краще підходить для дрібних формул.")
                 ) {
-                    Toggle("Максимально коротка відповідь", isOn: $conciseMode)
+                    Toggle("Максимально коротка відповідь", isOn: $aiSettings.conciseMode)
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Якість знімка")
                             .font(.system(size: 14, weight: .medium))
-                        Picker("Якість знімка", selection: $selectedQualityRaw) {
+                        Picker("Якість знімка", selection: $aiSettings.imageQuality) {
                             ForEach(ImageQualityOption.allCases) { quality in
-                                Text(quality.title).tag(quality.rawValue)
+                                Text(quality.title).tag(quality)
                             }
                         }
                         .pickerStyle(.segmented)
@@ -580,7 +640,7 @@ private struct SettingsSheetView: View {
                         Text("Версія додатка")
                             .foregroundColor(.secondary)
                         Spacer()
-                        Text("BypassBrowser \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3")")
+                        Text("BypassBrowser \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4")")
                             .foregroundColor(.secondary)
                     }
                     .font(.system(size: 13))
@@ -610,9 +670,45 @@ private struct SettingsSheetView: View {
         .navigationViewStyle(.stack)
     }
 
+    private func providerChip(for item: AIProvider) -> some View {
+        let isSelected = item == provider
+        let isReady = aiSettings.isConfigured(provider: item)
+
+        return Button(action: {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            revealKey = false
+            aiSettings.selectedProvider = item
+        }) {
+            HStack(spacing: 6) {
+                Image(systemName: item.iconName)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(item.displayName)
+                    .font(.system(size: 13, weight: .semibold))
+                if isReady {
+                    Circle()
+                        .fill(isSelected ? Color.white : Color.green)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .foregroundColor(isSelected ? .white : .primary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(isSelected ? item.accentColor : Color(uiColor: .secondarySystemFill))
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func connectionStatusText(ready: Bool) -> String {
+        if provider == .custom {
+            return ready ? "Custom API налаштовано" : "Вкажіть URL і Model ID"
+        }
+        return ready ? "Ключ збережено" : "Ключ не вказано"
+    }
+
     private func pasteKey() {
         if let pasted = UIPasteboard.general.string {
-            apiKey = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+            aiSettings.setAPIKey(pasted.trimmingCharacters(in: .whitespacesAndNewlines), for: provider)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
     }
