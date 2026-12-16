@@ -424,6 +424,12 @@ private struct BottomActionBar: View {
                     isHorizontalSwipe = true
                 }
 
+                // Commit swipeDirection during drag so the outgoing view already has the right removalEdge
+                let newDirection: Edge = value.translation.width < 0 ? .trailing : .leading
+                if swipeDirection != newDirection {
+                    swipeDirection = newDirection
+                }
+
                 let damped = value.translation.width * 0.38
                 swipeOffset = min(max(damped, -18), 18)
 
@@ -523,44 +529,44 @@ private struct BottomActionBar: View {
         let removalEdge: Edge = swipeDirection == .trailing ? .leading : .trailing
 
         return Button(action: onAnalyze) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundColor(.white.opacity(swipeOffset > 6 ? 0.95 : 0.45))
 
-                Spacer(minLength: 2)
-
-                HStack(spacing: 5) {
-                    if viewModel.isLoadingAI {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                            .scaleEffect(0.78)
-                    } else {
-                        Image(systemName: activeProvider.iconName)
-                            .font(.system(size: 13, weight: .semibold))
+                ZStack {
+                    HStack(spacing: 5) {
+                        if viewModel.isLoadingAI {
+                            ProgressView()
+                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                .scaleEffect(0.78)
+                        } else {
+                            Image(systemName: activeProvider.iconName)
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        Text(viewModel.isLoadingAI ? "Аналіз..." : activeProvider.shortButtonTitle)
+                            .font(.system(size: 14, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
-                    Text(viewModel.isLoadingAI ? "Аналіз..." : activeProvider.shortButtonTitle)
-                        .font(.system(size: 14, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                }
-                .id(activeProvider)
-                .transition(
-                    .asymmetric(
-                        insertion: .move(edge: insertionEdge).combined(with: .opacity),
-                        removal: .move(edge: removalEdge).combined(with: .opacity)
+                    .id(activeProvider)
+                    .transition(
+                        .asymmetric(
+                            insertion: .move(edge: insertionEdge).combined(with: .opacity),
+                            removal: .move(edge: removalEdge).combined(with: .opacity)
+                        )
                     )
-                )
-
-                Spacer(minLength: 2)
+                }
+                .frame(maxWidth: .infinity)
+                .clipped()
 
                 Image(systemName: "chevron.right")
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundColor(.white.opacity(swipeOffset < -6 ? 0.95 : 0.45))
             }
             .foregroundColor(.white)
-            .padding(.horizontal, 11)
-            .frame(minWidth: 118, maxWidth: 158, height: 36)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 96, maxWidth: 156, height: 36)
             .background(
                 LinearGradient(
                     colors: aiButtonGradient,
@@ -587,6 +593,7 @@ private struct BottomActionBar: View {
         }
         .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.93))
         .disabled(viewModel.isLoadingAI)
+        .contentShape(Capsule())
         .contextMenu {
             ForEach(AIProvider.allCases) { provider in
                 Button(action: {
