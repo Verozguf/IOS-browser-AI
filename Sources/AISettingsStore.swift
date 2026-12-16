@@ -64,7 +64,11 @@ final class AISettingsStore: ObservableObject {
         var loadedModels: [AIProvider: String] = [:]
         for provider in AIProvider.allCases {
             loadedKeys[provider] = defaults.string(forKey: Keys.apiKey(for: provider)) ?? ""
-            let savedModel = defaults.string(forKey: Keys.modelID(for: provider)) ?? ""
+            var savedModel = defaults.string(forKey: Keys.modelID(for: provider)) ?? ""
+            if provider == .gemini && savedModel == "gemini-2.5-flash" {
+                savedModel = provider.defaultModelID
+                defaults.set(savedModel, forKey: Keys.modelID(for: provider))
+            }
             loadedModels[provider] = savedModel.isEmpty ? provider.defaultModelID : savedModel
         }
         self.apiKeys = loadedKeys

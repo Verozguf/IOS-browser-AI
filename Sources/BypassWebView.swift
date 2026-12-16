@@ -178,10 +178,12 @@ struct BypassWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             webView.scrollView.refreshControl?.endRefreshing()
+            viewModel.progressModel.update(progress: 1.0, isLoading: false)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             webView.scrollView.refreshControl?.endRefreshing()
+            viewModel.progressModel.update(progress: 1.0, isLoading: false)
         }
 
         // MARK: - JavaScript Dialog Support
@@ -248,12 +250,19 @@ struct BypassWebView: UIViewRepresentable {
 
         private func topViewController() -> UIViewController? {
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            let keyWindow = scenes.flatMap { $0.windows }.first { $0.isKeyWindow }
+            let activeScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+            let keyWindow = activeScene?.windows.first { $0.isKeyWindow } ?? activeScene?.windows.first
             var top = keyWindow?.rootViewController
             while let presented = top?.presentedViewController {
+                if presented.isBeingDismissed {
+                    return nil
+                }
                 top = presented
             }
-            return top
+            guard let candidate = top, !candidate.isBeingDismissed, candidate.viewIfLoaded?.window != nil else {
+                return nil
+            }
+            return candidate
         }
     }
 }

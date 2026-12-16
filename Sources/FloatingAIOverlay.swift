@@ -90,18 +90,9 @@ struct FloatingAIOverlay: View {
             }
         }
         .onChange(of: isLoading) { loading in
-            if loading {
-                withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {
-                    isPulsing = true
-                }
-            } else {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    isPulsing = false
-                }
-                if answer != nil {
-                    isMinimized = false
-                    didCopy = false
-                }
+            if !loading && answer != nil {
+                isMinimized = false
+                didCopy = false
             }
         }
     }
@@ -126,9 +117,20 @@ struct FloatingAIOverlay: View {
         return min(max(measuredTextHeight, 20), min(maxAutoBodyHeight, maxAllowed))
     }
 
+    private func activeCardSize(in container: CGSize) -> CGSize {
+        if !isLoading && answer != nil && !isMinimized {
+            return CGSize(
+                width: effectiveWidth(in: container),
+                height: effectiveBodyHeight(in: container) + chromeVerticalOverhead
+            )
+        }
+        return renderedCardSize
+    }
+
     private func clampedOrigin(in container: CGSize) -> CGPoint {
-        let cardW = min(renderedCardSize.width, max(1, container.width - edgePadding * 2))
-        let cardH = min(renderedCardSize.height, max(1, container.height - edgePadding * 2))
+        let currentSize = activeCardSize(in: container)
+        let cardW = min(currentSize.width, max(1, container.width - edgePadding * 2))
+        let cardH = min(currentSize.height, max(1, container.height - edgePadding * 2))
 
         let maxX = max(edgePadding, container.width - cardW - edgePadding)
         let maxY = max(edgePadding, container.height - cardH - edgePadding)
@@ -164,8 +166,9 @@ struct FloatingAIOverlay: View {
                     start = initial
                 }
 
-                let cardW = min(renderedCardSize.width, max(1, container.width - edgePadding * 2))
-                let cardH = min(renderedCardSize.height, max(1, container.height - edgePadding * 2))
+                let currentSize = activeCardSize(in: container)
+                let cardW = min(currentSize.width, max(1, container.width - edgePadding * 2))
+                let cardH = min(currentSize.height, max(1, container.height - edgePadding * 2))
                 let maxX = max(edgePadding, container.width - cardW - edgePadding)
                 let maxY = max(edgePadding, container.height - cardH - edgePadding)
 
@@ -242,6 +245,12 @@ struct FloatingAIOverlay: View {
                     .foregroundColor(accentColor)
                     .scaleEffect(isPulsing ? 1.08 : 0.92)
             }
+            .animation(
+                isPulsing ? .easeInOut(duration: 0.85).repeatForever(autoreverses: true) : .easeOut(duration: 0.15),
+                value: isPulsing
+            )
+            .onAppear { isPulsing = true }
+            .onDisappear { isPulsing = false }
 
             Text("Аналіз...")
                 .font(.system(size: 13, weight: .semibold))
@@ -337,26 +346,33 @@ struct FloatingAIOverlay: View {
                         .animation(.spring(response: 0.22, dampingFraction: 0.8), value: isDragging)
 
                     HStack(spacing: 5) {
-                        Image(systemName: isError ? "exclamationmark.triangle.fill" : providerIcon)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(effectiveTint)
+                        HStack(spacing: 5) {
+                            Image(systemName: isError ? "exclamationmark.triangle.fill" : providerIcon)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(effectiveTint)
 
-                        Text(isError ? "Помилка" : "ШІ")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.primary)
+                            Text(isError ? "Помилка" : "ШІ")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(.primary)
 
-                        if width >= 220 {
-                            Text(modelName)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundColor(.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(Color(uiColor: .secondarySystemFill))
-                                .clipShape(Capsule())
-                                .lineLimit(1)
+                            if width >= 220 {
+                                Text(modelName)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(Color(uiColor: .secondarySystemFill))
+                                    .clipShape(Capsule())
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 4)
                         }
-
-                        Spacer(minLength: 4)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            Haptics.light()
+                            isMinimized = true
+                        }
 
                         if !isError {
                             headerIconButton(
@@ -406,11 +422,7 @@ struct FloatingAIOverlay: View {
                     .padding(.bottom, 6)
                 }
                 .contentShape(Rectangle())
-                .gesture(dragGesture(in: container))
-                .onTapGesture(count: 2) {
-                    Haptics.light()
-                    isMinimized = true
-                }
+                .highPriorityGesture(dragGesture(in: container))
 
                 Divider()
                     .opacity(0.45)

@@ -6,6 +6,7 @@ enum AIServiceError: LocalizedError {
     case missingModelID
     case invalidURL
     case network(Error)
+    case httpError(Int)
     case invalidResponse
     case apiError(String)
     case emptyAnswer
@@ -22,6 +23,14 @@ enum AIServiceError: LocalizedError {
             return "Некоректний URL API."
         case .network(let error):
             return "Помилка мережі: \(error.localizedDescription)"
+        case .httpError(let code):
+            switch code {
+            case 401: return "Помилка 401: невірний API ключ."
+            case 403: return "Помилка 403: доступ заборонено або модель недоступна."
+            case 404: return "Помилка 404: модель або URL API не знайдено."
+            case 429: return "Помилка 429: перевищено ліміт запитів. Спробуйте пізніше або змініть модель."
+            default: return "Помилка сервера (HTTP \(code))."
+            }
         case .invalidResponse:
             return "Помилка обробки відповіді API."
         case .apiError(let message):
@@ -75,13 +84,26 @@ enum AIService {
         }
     }
 
-    static func parseResponse(data: Data, provider: AIProvider) throws -> String {
+    static func parseResponse(
+        data: Data,
+        httpResponse: HTTPURLResponse?,
+        provider: AIProvider
+    ) throws -> String {
+        let statusCode = httpResponse?.statusCode ?? 200
+
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            if !(200...299).contains(statusCode) {
+                throw AIServiceError.httpError(statusCode)
+            }
             throw AIServiceError.invalidResponse
         }
 
         if let errorMessage = extractAPIError(from: json) {
             throw AIServiceError.apiError(errorMessage)
+        }
+
+        if !(200...299).contains(statusCode) {
+            throw AIServiceError.httpError(statusCode)
         }
 
         let rawText: String?
@@ -110,7 +132,7 @@ enum AIService {
         apiKey: String
     ) throws -> URLRequest {
         let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
-        let urlString = "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent?key=\(apiKey)"
+        let urlString = "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent"
         guard let url = URL(string: urlString) else {
             throw AIServiceError.invalidURL
         }
@@ -135,6 +157,7 @@ enum AIService {
         request.httpMethod = "POST"
         request.timeoutInterval = 35
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
@@ -258,6 +281,9 @@ enum AIService {
         if let detail = json["detail"] as? String, !detail.isEmpty {
             return detail
         }
+        if let message = json["message"] as? String, !message.isEmpty {
+            return message
+        }
         return nil
     }
 
@@ -326,6 +352,9 @@ enum AIService {
         }
         if trimmed.hasSuffix("/v1") {
             return "\(trimmed)/chat/completions"
+        }
+        if let url = URL(string: trimmed), url.path.isEmpty || url.path == "/" {
+            return "\(trimmed)/v1/chat/completions"
         }
         return trimmed
     }

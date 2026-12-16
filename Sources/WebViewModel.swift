@@ -79,10 +79,16 @@ final class WebViewModel: ObservableObject {
         guard !trimmed.isEmpty else { return }
 
         let targetURL: URL?
-        if let direct = URL(string: trimmed), direct.scheme != nil, direct.host != nil {
-            targetURL = direct
+        let lower = trimmed.lowercased()
+        let hasExplicitScheme = lower.hasPrefix("http://") || lower.hasPrefix("https://")
+
+        if hasExplicitScheme {
+            targetURL = URL(string: trimmed)
+                ?? trimmed.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:))
         } else if !trimmed.contains(" ") && trimmed.contains(".") {
-            targetURL = URL(string: "https://\(trimmed)")
+            let prefixed = "https://\(trimmed)"
+            targetURL = URL(string: prefixed)
+                ?? prefixed.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:))
         } else if let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
             targetURL = URL(string: "https://www.google.com/search?q=\(encoded)")
         } else {
@@ -164,6 +170,7 @@ final class WebViewModel: ObservableObject {
         let requestID = UUID()
         activeRequestID = requestID
         isLoadingAI = true
+        aiAnswer = nil
         aiIsError = false
 
         let snapshotConfig = WKSnapshotConfiguration()
@@ -246,7 +253,7 @@ final class WebViewModel: ObservableObject {
             return
         }
 
-        let task = AIService.session.dataTask(with: request) { [weak self] data, _, error in
+        let task = AIService.session.dataTask(with: request) { [weak self] data, response, error in
             DispatchQueue.main.async {
                 guard let self = self, self.activeRequestID == requestID else { return }
                 self.currentTask = nil
@@ -271,7 +278,11 @@ final class WebViewModel: ObservableObject {
                 }
 
                 do {
-                    let answerText = try AIService.parseResponse(data: data, provider: config.provider)
+                    let answerText = try AIService.parseResponse(
+                        data: data,
+                        httpResponse: response as? HTTPURLResponse,
+                        provider: config.provider
+                    )
                     self.aiIsError = false
                     self.aiAnswer = answerText
                     Haptics.success()

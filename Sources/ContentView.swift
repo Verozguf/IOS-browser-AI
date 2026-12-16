@@ -397,15 +397,7 @@ private struct BottomActionBar: View {
         )
         .animation(.spring(response: 0.28, dampingFraction: 0.84), value: isTopBarCollapsed)
         .onChange(of: viewModel.isLoadingAI) { loading in
-            if loading {
-                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
-                    isHaloPulsing = true
-                }
-            } else {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    isHaloPulsing = false
-                }
-            }
+            isHaloPulsing = loading
         }
     }
 
@@ -476,6 +468,10 @@ private struct BottomActionBar: View {
                 y: 3
             )
             .animation(.easeInOut(duration: 0.26), value: activeProvider)
+            .animation(
+                isHaloPulsing ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : .easeOut(duration: 0.2),
+                value: isHaloPulsing
+            )
         }
         .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.92))
         .disabled(viewModel.isLoadingAI)
@@ -581,7 +577,7 @@ private struct SettingsSheetView: View {
                                     Image(systemName: "xmark.circle.fill")
                                         .foregroundColor(.secondary)
                                 }
-                                .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.86))
+                                .buttonStyle(.borderless)
                             }
                         }
                     }
@@ -604,7 +600,7 @@ private struct SettingsSheetView: View {
                             Image(systemName: revealKey ? "eye.slash" : "eye")
                                 .foregroundColor(.secondary)
                         }
-                        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.86))
+                        .buttonStyle(.borderless)
                     }
 
                     HStack(spacing: 12) {
