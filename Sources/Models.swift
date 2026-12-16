@@ -78,6 +78,13 @@ enum AIProvider: String, CaseIterable, Identifiable {
         }
     }
 
+    var shortButtonTitle: String {
+        switch self {
+        case .custom: return "Custom"
+        default: return displayName
+        }
+    }
+
     var iconName: String {
         switch self {
         case .gemini: return "sparkles"

@@ -318,13 +318,19 @@ private struct BottomActionBar: View {
     let onOpenSettings: () -> Void
 
     @State private var isHaloPulsing = false
+    @State private var swipeOffset: CGFloat = 0
+    @State private var isHorizontalSwipe = false
+    @State private var didCrossThreshold = false
+    @State private var swipeDirection: Edge = .trailing
+
+    private let swipeCommitThreshold: CGFloat = 26
 
     private var activeProvider: AIProvider {
         aiSettings.selectedProvider
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             navButton(
                 systemName: "chevron.left",
                 enabled: viewModel.canGoBack,
@@ -352,11 +358,16 @@ private struct BottomActionBar: View {
                 .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
 
-            Spacer(minLength: 8)
+            // Center swipeable AI switcher + trigger zone
+            VStack(spacing: 4) {
+                aiTriggerButton
+                    .offset(x: swipeOffset)
 
-            aiTriggerButton
-
-            Spacer(minLength: 8)
+                providerDotsRow
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .highPriorityGesture(providerSwipeGesture)
 
             navButton(
                 systemName: viewModel.isPageLoading ? "xmark" : "arrow.clockwise",
@@ -371,13 +382,13 @@ private struct BottomActionBar: View {
                     Image(systemName: "gearshape")
                         .font(.system(size: 18, weight: .medium))
                         .foregroundColor(.primary)
-                        .frame(width: 40, height: 38)
+                        .frame(width: 38, height: 38)
 
                     if !aiSettings.isActiveProviderConfigured {
                         Circle()
                             .fill(Color.orange)
                             .frame(width: 8, height: 8)
-                            .offset(x: -6, y: 6)
+                            .offset(x: -5, y: 6)
                             .transition(.scale.combined(with: .opacity))
                     }
                 }
@@ -385,9 +396,9 @@ private struct BottomActionBar: View {
             .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.88))
             .accessibilityLabel("Налаштування")
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
+        .padding(.horizontal, 8)
+        .padding(.top, 7)
+        .padding(.bottom, 5)
         .background(.bar)
         .overlay(
             Rectangle()
@@ -398,6 +409,63 @@ private struct BottomActionBar: View {
         .animation(.spring(response: 0.28, dampingFraction: 0.84), value: isTopBarCollapsed)
         .onChange(of: viewModel.isLoadingAI) { loading in
             isHaloPulsing = loading
+        }
+    }
+
+    private var providerSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .onChanged { value in
+                guard !viewModel.isLoadingAI else { return }
+
+                if !isHorizontalSwipe {
+                    guard abs(value.translation.width) > abs(value.translation.height) * 1.15 else {
+                        return
+                    }
+                    isHorizontalSwipe = true
+                }
+
+                let damped = value.translation.width * 0.38
+                swipeOffset = min(max(damped, -18), 18)
+
+                let crossed = abs(value.translation.width) >= swipeCommitThreshold
+                if crossed && !didCrossThreshold {
+                    didCrossThreshold = true
+                    Haptics.selection()
+                } else if !crossed && abs(value.translation.width) < 16 {
+                    didCrossThreshold = false
+                }
+            }
+            .onEnded { value in
+                defer {
+                    isHorizontalSwipe = false
+                    didCrossThreshold = false
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                        swipeOffset = 0
+                    }
+                }
+
+                guard !viewModel.isLoadingAI, isHorizontalSwipe else { return }
+
+                let dx = value.translation.width
+                let predicted = value.predictedEndTranslation.width
+
+                if dx <= -swipeCommitThreshold || predicted <= -60 {
+                    if !didCrossThreshold { Haptics.selection() }
+                    stepProvider(by: 1)
+                } else if dx >= swipeCommitThreshold || predicted >= 60 {
+                    if !didCrossThreshold { Haptics.selection() }
+                    stepProvider(by: -1)
+                }
+            }
+    }
+
+    private func stepProvider(by delta: Int) {
+        let all = AIProvider.allCases
+        guard let index = all.firstIndex(of: activeProvider) else { return }
+        let nextIndex = (index + delta + all.count) % all.count
+        swipeDirection = delta > 0 ? .trailing : .leading
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            aiSettings.selectedProvider = all[nextIndex]
         }
     }
 
@@ -414,7 +482,7 @@ private struct BottomActionBar: View {
             Image(systemName: systemName)
                 .font(.system(size: 17, weight: .medium))
                 .foregroundColor(enabled ? .primary : .secondary.opacity(0.32))
-                .frame(width: 40, height: 38)
+                .frame(width: 36, height: 38)
         }
         .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.86))
         .disabled(!enabled)
@@ -432,23 +500,67 @@ private struct BottomActionBar: View {
         }
     }
 
+    private var providerDotsRow: some View {
+        HStack(spacing: 4) {
+            ForEach(AIProvider.allCases) { item in
+                let isSelected = item == activeProvider
+                let isReady = aiSettings.isConfigured(provider: item)
+
+                Capsule()
+                    .fill(
+                        isSelected
+                            ? item.accentColor
+                            : (isReady ? Color.secondary.opacity(0.6) : Color.secondary.opacity(0.24))
+                    )
+                    .frame(width: isSelected ? 12 : 4, height: 3.5)
+            }
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.80), value: activeProvider)
+    }
+
     private var aiTriggerButton: some View {
-        Button(action: onAnalyze) {
-            HStack(spacing: 6) {
-                if viewModel.isLoadingAI {
-                    ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                        .scaleEffect(0.82)
-                } else {
-                    Image(systemName: activeProvider.iconName)
+        let insertionEdge = swipeDirection
+        let removalEdge: Edge = swipeDirection == .trailing ? .leading : .trailing
+
+        return Button(action: onAnalyze) {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundColor(.white.opacity(swipeOffset > 6 ? 0.95 : 0.45))
+
+                Spacer(minLength: 2)
+
+                HStack(spacing: 5) {
+                    if viewModel.isLoadingAI {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                            .scaleEffect(0.78)
+                    } else {
+                        Image(systemName: activeProvider.iconName)
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    Text(viewModel.isLoadingAI ? "Аналіз..." : activeProvider.shortButtonTitle)
                         .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                 }
-                Text(viewModel.isLoadingAI ? "Аналіз..." : "ШІ")
-                    .font(.system(size: 15, weight: .semibold))
+                .id(activeProvider)
+                .transition(
+                    .asymmetric(
+                        insertion: .move(edge: insertionEdge).combined(with: .opacity),
+                        removal: .move(edge: removalEdge).combined(with: .opacity)
+                    )
+                )
+
+                Spacer(minLength: 2)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundColor(.white.opacity(swipeOffset < -6 ? 0.95 : 0.45))
             }
             .foregroundColor(.white)
-            .padding(.horizontal, 19)
-            .frame(height: 38)
+            .padding(.horizontal, 11)
+            .frame(minWidth: 118, maxWidth: 158, height: 36)
             .background(
                 LinearGradient(
                     colors: aiButtonGradient,
@@ -473,7 +585,7 @@ private struct BottomActionBar: View {
                 value: isHaloPulsing
             )
         }
-        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.92))
+        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.93))
         .disabled(viewModel.isLoadingAI)
         .contextMenu {
             ForEach(AIProvider.allCases) { provider in
@@ -493,7 +605,7 @@ private struct BottomActionBar: View {
                 Label("Налаштування ШІ...", systemImage: "gearshape")
             }
         }
-        .accessibilityLabel("Запитати ШІ (\(activeProvider.displayName))")
+        .accessibilityLabel("Запитати ШІ (\(activeProvider.displayName)). Свайпніть вліво або вправо для зміни провайдера.")
     }
 }
 
@@ -525,7 +637,7 @@ private struct SettingsSheetView: View {
             Form {
                 Section(
                     header: Text("Провайдер ШІ"),
-                    footer: Text("Підказка: утримуйте кнопку «ШІ» на нижній панелі, щоб швидко перемикати провайдерів без відкриття налаштувань.")
+                    footer: Text("Підказка: свайпайте вліво або вправо по кнопці ШІ на нижній панелі (або утримуйте її), щоб миттєво перемикати провайдерів.")
                 ) {
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal, showsIndicators: false) {
