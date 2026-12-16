@@ -22,15 +22,15 @@ enum QuickSite: String, CaseIterable, Identifiable {
 
     var urlString: String {
         switch self {
-        case .naurok: return "https://naurok.com.ua/test"
-        case .vseosvita: return "https://vseosvita.ua/test"
+        case .naurok: return "https://naurok.com.ua/test/join"
+        case .vseosvita: return "https://vseosvita.ua/go"
         }
     }
 
-    var hostSuffix: String {
+    var hostSuffixes: [String] {
         switch self {
-        case .naurok: return "naurok.com.ua"
-        case .vseosvita: return "vseosvita.ua"
+        case .naurok: return ["naurok.com.ua", "naurok.ua"]
+        case .vseosvita: return ["vseosvita.ua"]
         }
     }
 
@@ -43,7 +43,11 @@ enum QuickSite: String, CaseIterable, Identifiable {
 
     static func matching(url: URL?) -> QuickSite? {
         guard let host = url?.host?.lowercased() else { return nil }
-        return allCases.first { host == $0.hostSuffix || host.hasSuffix(".\($0.hostSuffix)") }
+        return allCases.first { site in
+            site.hostSuffixes.contains { suffix in
+                host == suffix || host.hasSuffix(".\(suffix)")
+            }
+        }
     }
 }
 
