@@ -147,8 +147,14 @@ struct SettingsSheetView: View {
 
     private var fallbackSubtitle: String {
         let count = aiSettings.configuredFallbackCount
+        if provider == .gemini {
+            if count == 0 {
+                return "При 503 / high demand або ліміті 429 сам повторить запит і перемкнеться на резервні моделі Gemini (3.8 / 3.6 / 3.5 Lite)."
+            }
+            return "Резервні моделі Gemini + ще \(count) провайдер(и). Сам обходить 503 та ліміти 429."
+        }
         if count == 0 {
-            return "Додайте ще один ключ, щоб при помилці/ліміті 429 запит йшов на запасний ШІ."
+            return "Додайте ще один ключ (наприклад, Groq або OpenRouter), щоб при 503 / 429 запит йшов на запасний ШІ."
         }
         return "Готових запасних провайдерів: \(count). Переключиться сам при ліміті чи збої."
     }

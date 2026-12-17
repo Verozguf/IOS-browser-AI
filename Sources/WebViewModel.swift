@@ -1491,6 +1491,26 @@ final class WebViewModel: ObservableObject {
         return String(collapsed.prefix(maxLength)) + "…"
     }
 
+    private static func isTemporaryOverloadError(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        return lower.contains("high demand") ||
+            lower.contains("503") ||
+            lower.contains("overloaded") ||
+            lower.contains("unavailable") ||
+            lower.contains("capacity") ||
+            lower.contains("try again later")
+    }
+
+    private static func isAuthenticationError(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        return lower.contains("401") ||
+            lower.contains("api key not valid") ||
+            lower.contains("invalid api key") ||
+            lower.contains("api_key_invalid") ||
+            lower.contains("unauthorized") ||
+            lower.contains("невірний api ключ")
+    }
+
     private func executeQueue(
         payload: CapturedPayload,
         followUp: AIFollowUpContext?,
@@ -1498,6 +1518,7 @@ final class WebViewModel: ObservableObject {
         recordToMemory: Bool,
         configs: [AIRequestConfig],
         index: Int,
+        primaryRetryAttempt: Int = 0,
         requestID: UUID,
         firstErrorMessage: String?
     ) {
@@ -1517,7 +1538,9 @@ final class WebViewModel: ObservableObject {
         loadingProvider = config.provider
         loadingModelBadge = config.badgeText
         if isFallbackAttempt {
-            loadingStatusText = "Резерв: \(config.provider.shortButtonTitle)..."
+            loadingStatusText = "Резерв: \(config.badgeText)..."
+        } else if primaryRetryAttempt > 0 {
+            loadingStatusText = "Повтор (\(config.badgeText))..."
         }
 
         let request: URLRequest
@@ -1540,6 +1563,7 @@ final class WebViewModel: ObservableObject {
                     recordToMemory: recordToMemory,
                     configs: configs,
                     index: index + 1,
+                    primaryRetryAttempt: 0,
                     requestID: requestID,
                     firstErrorMessage: firstErrorMessage ?? error.localizedDescription
                 )
@@ -1615,21 +1639,51 @@ final class WebViewModel: ObservableObject {
                     self.streamingEntry = nil
                     let attemptError = error.localizedDescription
 
-                    if index + 1 < configs.count {
+                    // 1 quick retry with short jitter on primary 503 high-demand spike before falling back
+                    if index == 0 && primaryRetryAttempt == 0 && Self.isTemporaryOverloadError(attemptError) {
+                        self.loadingStatusText = "Перевантаження · повтор..."
+                        let delay = 0.75 + Double.random(in: 0.0...0.25)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                            guard let self = self, self.activeRequestID == requestID else { return }
+                            self.executeQueue(
+                                payload: payload,
+                                followUp: followUp,
+                                chatHistory: chatHistory,
+                                recordToMemory: recordToMemory,
+                                configs: configs,
+                                index: 0,
+                                primaryRetryAttempt: 1,
+                                requestID: requestID,
+                                firstErrorMessage: firstErrorMessage ?? attemptError
+                            )
+                        }
+                        return
+                    }
+
+                    // If API key itself is invalid, skip remaining models of the same provider
+                    var nextIndex = index + 1
+                    if Self.isAuthenticationError(attemptError) {
+                        while nextIndex < configs.count && configs[nextIndex].provider == config.provider {
+                            nextIndex += 1
+                        }
+                    }
+
+                    if nextIndex < configs.count {
                         self.executeQueue(
                             payload: payload,
                             followUp: followUp,
                             chatHistory: chatHistory,
                             recordToMemory: recordToMemory,
                             configs: configs,
-                            index: index + 1,
+                            index: nextIndex,
+                            primaryRetryAttempt: 0,
                             requestID: requestID,
                             firstErrorMessage: firstErrorMessage ?? attemptError
                         )
                     } else {
                         let baseMessage = firstErrorMessage ?? attemptError
                         let finalMessage = configs.count > 1
-                            ? "\(baseMessage)\n(Резервні провайдери також не відповіли)"
+                            ? "\(baseMessage)\n(Резервні моделі/провайдери також не відповіли)"
                             : baseMessage
                         self.presentError(finalMessage, config: configs[0])
                     }

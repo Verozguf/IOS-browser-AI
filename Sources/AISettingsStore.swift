@@ -338,6 +338,54 @@ final class AISettingsStore: ObservableObject {
         guard autoFallbackEnabled else { return [primary] }
 
         var queue = [primary]
+
+        // 1. Intra-Gemini fallback ladder on the same API key (bypasses single-model 503 high-demand spikes)
+        if selectedProvider == .gemini && isConfigured(provider: .gemini) {
+            let primaryLower = primary.modelID.lowercased()
+            let ladder: [(modelID: String, thinking: GeminiThinkingLevel)]
+            if primaryLower.contains("flash-lite") {
+                ladder = [
+                    ("gemini-3.6-flash", .low),
+                    ("gemini-3.8-flash", .low)
+                ]
+            } else if primaryLower.contains("3.8-flash") {
+                ladder = [
+                    ("gemini-3.6-flash", .low),
+                    ("gemini-3.5-flash-lite", .auto)
+                ]
+            } else if primaryLower.contains("3.6-flash") {
+                ladder = [
+                    ("gemini-3.8-flash", .low),
+                    ("gemini-3.5-flash-lite", .auto)
+                ]
+            } else if primaryLower.contains("hydrogen") {
+                ladder = [
+                    ("gemini-3.8-flash", .medium),
+                    ("gemini-3.6-flash", .low),
+                    ("gemini-3.5-flash-lite", .auto)
+                ]
+            } else {
+                // Neon, Carbon, or custom Gemini model
+                ladder = [
+                    ("gemini-4-hydrogen", .medium),
+                    ("gemini-3.8-flash", .medium),
+                    ("gemini-3.5-flash-lite", .auto)
+                ]
+            }
+
+            for step in ladder where step.modelID.lowercased() != primaryLower {
+                queue.append(
+                    requestConfig(
+                        for: .gemini,
+                        detailed: detailed,
+                        modelOverride: step.modelID,
+                        thinkingOverride: step.thinking
+                    )
+                )
+            }
+        }
+
+        // 2. Cross-provider fallbacks (Groq, OpenRouter, OpenAI, Claude, Custom)
         for candidate in AIProvider.allCases where candidate != selectedProvider && isConfigured(provider: candidate) {
             queue.append(requestConfig(for: candidate, detailed: detailed))
         }
