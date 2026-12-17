@@ -47,6 +47,11 @@ struct BypassWebView: UIViewRepresentable {
         }
 
         window.addEventListener('blur', stopTrustedTopLevel, true);
+        window.addEventListener('focusout', function(e) {
+            if (e && e.isTrusted && e.relatedTarget === null) {
+                e.stopImmediatePropagation();
+            }
+        }, true);
         window.addEventListener('mouseleave', stopTrustedTopLevel, true);
         window.addEventListener('mouseout', stopTrustedTopLevel, true);
         document.addEventListener('mouseleave', stopTrustedTopLevel, true);
@@ -138,7 +143,7 @@ struct BypassWebView: UIViewRepresentable {
     })();
     """
 
-    /// Unlocks text selection and copy/contextmenu without patching addEventListener or adding tagged DOM IDs.
+    /// Unlocks text selection and copy/contextmenu without patching addEventListener or mutating DOM <head>.
     private static let copyUnlockScript = """
     (function() {
         'use strict';
@@ -152,14 +157,24 @@ struct BypassWebView: UIViewRepresentable {
             window.addEventListener(unlockEvents[i], stopTrusted, true);
         }
 
+        const cssRule = 'body, body * { -webkit-user-select: auto !important; user-select: auto !important; -webkit-touch-callout: default !important; }';
         let styleApplied = false;
         const applySelectionStyle = function() {
             if (styleApplied) { return; }
             try {
+                if ('adoptedStyleSheets' in document && typeof CSSStyleSheet === 'function') {
+                    const sheet = new CSSStyleSheet();
+                    sheet.replaceSync(cssRule);
+                    document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
+                    styleApplied = true;
+                    return;
+                }
+            } catch (e) {}
+            try {
                 const host = document.head || document.documentElement;
                 if (!host) { return; }
                 const style = document.createElement('style');
-                style.textContent = 'body, body * { -webkit-user-select: auto !important; user-select: auto !important; -webkit-touch-callout: default !important; }';
+                style.textContent = cssRule;
                 host.appendChild(style);
                 styleApplied = true;
             } catch (e) {}
@@ -172,6 +187,15 @@ struct BypassWebView: UIViewRepresentable {
         }
     })();
     """
+
+    /// Matches native Mobile Safari's User-Agent suffix for the current iOS version
+    /// so websites see standard Safari instead of a bare embedded WKWebView.
+    private static var safariUserAgentSuffix: String {
+        let parts = UIDevice.current.systemVersion.split(separator: ".")
+        let major = parts.first.map(String.init) ?? "18"
+        let minor = parts.count > 1 ? String(parts[1]) : "0"
+        return "Version/\(major).\(minor) Mobile/15E148 Safari/604.1"
+    }
 
     private static func installUserScripts(
         on controller: WKUserContentController,
@@ -228,6 +252,7 @@ struct BypassWebView: UIViewRepresentable {
         context.coordinator.desktopModeEnabled = desktopModeEnabled
 
         let config = WKWebViewConfiguration()
+        config.applicationNameForUserAgent = Self.safariUserAgentSuffix
         config.userContentController = userContentController
         config.allowsInlineMediaPlayback = true
         config.suppressesIncrementalRendering = false

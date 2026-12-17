@@ -861,9 +861,9 @@ struct SettingsSheetView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Label("Обхід перевірок сайту", systemImage: "shield.lefthalf.filled")
+                Label("Захист активної вкладки", systemImage: "shield.lefthalf.filled")
                     .font(.system(size: 14, weight: .medium))
-                Picker("Обхід перевірок сайту", selection: $aiSettings.bypassMode) {
+                Picker("Захист активної вкладки", selection: $aiSettings.bypassMode) {
                     ForEach(BypassProtectionMode.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }
@@ -880,7 +880,7 @@ struct SettingsSheetView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Розблокувати копіювання і виділення")
                             .font(.system(size: 13.5, weight: .medium))
-                        Text("Дозволяє виділяти й копіювати текст, якщо сайт це блокує. Після зміни режиму оновіть сторінку.")
+                        Text("Дозволяє виділяти й копіювати текст без змін у DOM сторінки. Після зміни оновіть сторінку.")
                             .font(.system(size: 11.5))
                             .foregroundColor(.secondary)
                     }
@@ -901,7 +901,7 @@ struct SettingsSheetView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Label("Стелс: тап трьома пальцями", systemImage: "hand.tap.fill")
                         .font(.system(size: 14, weight: .medium))
-                    Text("Торкніться екрана 3 пальцями будь-де, щоб непомітно сховати або повернути ШІ й шпаргалку.")
+                    Text("Торкніться екрана 3 пальцями будь-де, щоб миттєво сховати або повернути ШІ й нотатки.")
                         .font(.system(size: 11.5))
                         .foregroundColor(.secondary)
                 }
@@ -931,7 +931,7 @@ struct SettingsSheetView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Label("У стелсі ховати всі панелі", systemImage: "rectangle.expand.vertical")
                         .font(.system(size: 14, weight: .medium))
-                    Text("Разом зі стелсом прибирає і верхню, і нижню панелі — лишається лише чиста сторінка тесту.")
+                    Text("Разом зі стелсом прибирає і верхню, і нижню панелі — лишається лише чиста сторінка. Вихід: 3 пальці або утримання по центру знизу.")
                         .font(.system(size: 11.5))
                         .foregroundColor(.secondary)
                 }
@@ -941,7 +941,7 @@ struct SettingsSheetView: View {
                 Text("Непомітні жести (завжди активні):")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.primary)
-                Text("• Кнопка ⤢ зверху або тап 2 пальцями — сховати / повернути все меню\n• У повному екрані: тап по тонкій лінії знизу — повернути меню, утримання — тихий запит ШІ\n• Свайп вниз по кнопці ШІ або утримання «↻» — Стелс-режим")
+                Text("• Кнопка ⤢ зверху або тап 2 пальцями — сховати / повернути все меню\n• У повному екрані: тап по тонкій лінії знизу — повернути меню, утримання — тихий запит ШІ\n• Свайп вниз по кнопці ШІ або утримання «↻» — Стелс (у режимі перемикача додатків ШІ ховається автоматично)")
                     .font(.system(size: 11.5))
                     .foregroundColor(.secondary)
             }
@@ -967,7 +967,9 @@ struct SettingsSheetView: View {
                 Text("Версія додатка")
                     .foregroundColor(.secondary)
                 Spacer()
-                Text("BypassBrowser \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.8")")
+                let appName = Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String ?? "WebLite"
+                let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.8.1"
+                Text("\(appName) \(appVersion)")
                     .foregroundColor(.secondary)
             }
             .font(.system(size: 13))

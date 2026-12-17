@@ -451,8 +451,8 @@ enum AIService {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
         if provider == .openrouter {
-            request.setValue("https://github.com/Verozguf/IOS-browser-AI", forHTTPHeaderField: "HTTP-Referer")
-            request.setValue("BypassBrowser", forHTTPHeaderField: "X-Title")
+            request.setValue("https://weblite.local", forHTTPHeaderField: "HTTP-Referer")
+            request.setValue("WebLite", forHTTPHeaderField: "X-Title")
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request

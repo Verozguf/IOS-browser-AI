@@ -231,7 +231,9 @@ final class AISettingsStore: ObservableObject {
             ? defaults.bool(forKey: Keys.stealthHideAIButton)
             : true
 
-        self.stealthHideAllChrome = defaults.bool(forKey: Keys.stealthHideAllChrome)
+        self.stealthHideAllChrome = defaults.object(forKey: Keys.stealthHideAllChrome) != nil
+            ? defaults.bool(forKey: Keys.stealthHideAllChrome)
+            : true
 
         self.immersiveTwoFingerTapEnabled = defaults.object(forKey: Keys.immersiveTwoFingerTapEnabled) != nil
             ? defaults.bool(forKey: Keys.immersiveTwoFingerTapEnabled)

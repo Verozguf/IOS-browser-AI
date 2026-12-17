@@ -48,6 +48,7 @@ struct ContentView: View {
 
     var body: some View {
         let lowPower = powerMonitor.isLowPowerMode
+        let isPrivacyShieldActive = isStealthActive || scenePhase != .active
         let verifyTarget = aiSettings.verificationTarget(for: viewModel.currentEntry)
 
         VStack(spacing: 0) {
@@ -56,7 +57,7 @@ struct ContentView: View {
                     viewModel: viewModel,
                     bookmarks: aiSettings.bookmarks,
                     isLowPowerMode: lowPower,
-                    isStealthActive: isStealthActive,
+                    isStealthActive: isPrivacyShieldActive,
                     desktopModeEnabled: aiSettings.desktopModeEnabled,
                     isEditingURL: $isEditingURL,
                     isTabStripExpanded: $isTabStripExpanded,
@@ -83,7 +84,7 @@ struct ContentView: View {
 
             PageProgressBar(
                 progressModel: viewModel.progressModel,
-                accentColor: isStealthActive ? .accentColor : aiSettings.selectedProvider.accentColor,
+                accentColor: isPrivacyShieldActive ? .accentColor : aiSettings.selectedProvider.accentColor,
                 isLowPowerMode: lowPower
             )
 
@@ -143,8 +144,8 @@ struct ContentView: View {
                         viewModel.dismissAnswer()
                     }
                 )
-                .opacity((isStealthActive || isCroppingRegion) ? 0 : 1)
-                .allowsHitTesting(!isStealthActive && !isCroppingRegion)
+                .opacity((isPrivacyShieldActive || isCroppingRegion) ? 0 : 1)
+                .allowsHitTesting(!isPrivacyShieldActive && !isCroppingRegion)
 
                 if showNotes {
                     FloatingNotesOverlay(
@@ -159,12 +160,12 @@ struct ContentView: View {
                             }
                         }
                     )
-                    .opacity((isStealthActive || isCroppingRegion) ? 0 : 1)
-                    .allowsHitTesting(!isStealthActive && !isCroppingRegion)
+                    .opacity((isPrivacyShieldActive || isCroppingRegion) ? 0 : 1)
+                    .allowsHitTesting(!isPrivacyShieldActive && !isCroppingRegion)
                     .transition(.scale(scale: 0.94).combined(with: .opacity))
                 }
 
-                if isCroppingRegion && !isStealthActive {
+                if isCroppingRegion && !isPrivacyShieldActive {
                     CropSelectionOverlay(
                         provider: aiSettings.selectedProvider,
                         isLowPowerMode: lowPower,
@@ -210,7 +211,7 @@ struct ContentView: View {
                     .padding(.top, 10)
                     .frame(maxWidth: .infinity, alignment: .top)
                     .transition(.move(edge: .top).combined(with: .opacity))
-                } else if showQuickAsk && !isStealthActive {
+                } else if showQuickAsk && !isPrivacyShieldActive {
                     QuickAskBar(
                         provider: aiSettings.selectedProvider,
                         modelBadge: aiSettings.activeRequestConfig.badgeText,
@@ -233,7 +234,7 @@ struct ContentView: View {
                     .padding(.top, 10)
                     .frame(maxWidth: .infinity, alignment: .top)
                     .transition(.move(edge: .top).combined(with: .opacity))
-                } else if !isStealthActive && !isCroppingRegion, let suggestion = viewModel.clipboardSuggestion {
+                } else if !isPrivacyShieldActive && !isCroppingRegion, let suggestion = viewModel.clipboardSuggestion {
                     ClipboardSuggestionBanner(
                         suggestion: suggestion,
                         accentColor: aiSettings.selectedProvider.accentColor,
@@ -255,7 +256,7 @@ struct ContentView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                if let toast = modeToast, !isStealthActive {
+                if let toast = modeToast, !isPrivacyShieldActive {
                     let toastTint: Color = toast.useAccentTint ? aiSettings.selectedProvider.accentColor : .orange
                     HStack(spacing: 6) {
                         Image(systemName: toast.icon)
@@ -289,7 +290,7 @@ struct ContentView: View {
 
                 if isImmersiveMode {
                     ImmersiveEdgeHandle(
-                        isStealthActive: isStealthActive,
+                        isStealthActive: isPrivacyShieldActive,
                         allowStealthLongPressExit: immersiveEnteredByStealth,
                         isLowPowerMode: lowPower,
                         onShowMenus: {
@@ -325,7 +326,7 @@ struct ContentView: View {
                     viewModel: viewModel,
                     aiSettings: aiSettings,
                     isTopBarCollapsed: isTopBarCollapsed,
-                    isStealthActive: isStealthActive,
+                    isStealthActive: isPrivacyShieldActive,
                     isNotesVisible: showNotes,
                     isLowPowerMode: lowPower,
                     onExpandTopBar: {
@@ -776,11 +777,11 @@ private struct ImmersiveEdgeHandle: View {
         } else {
             ZStack {
                 Capsule()
-                    .fill(Color.primary.opacity(isPressed ? 0.45 : 0.24))
-                    .frame(width: isPressed ? 48 : 38, height: 4.5)
+                    .fill(Color.primary.opacity(isPressed ? 0.38 : 0.16))
+                    .frame(width: isPressed ? 44 : 34, height: 3.5)
                     .overlay(
                         Capsule()
-                            .stroke(Color(uiColor: .systemBackground).opacity(0.45), lineWidth: 0.6)
+                            .stroke(Color(uiColor: .systemBackground).opacity(0.32), lineWidth: 0.5)
                     )
                     .animation(
                         isLowPowerMode ? .easeOut(duration: 0.12) : .spring(response: 0.22, dampingFraction: 0.78),
