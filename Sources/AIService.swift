@@ -118,6 +118,8 @@ enum AIService {
         } else if config.detailedOverride {
             let intro = hasImage ? "На скріншоті тест або завдання." : "Нижче наведено текст тесту або завдання."
             prompt = "\(intro) Дай чітке покрокове пояснення розв'язку та виділи фінальну правильну відповідь. Відповідай українською."
+        } else if config.microAnswerOverride {
+            prompt = Self.microPromptText(for: config.promptProfile, hasImage: hasImage)
         } else if !config.customPrompt.isEmpty {
             prompt = config.customPrompt
         } else {
@@ -197,6 +199,23 @@ enum AIService {
             return "\(intro) Це завдання на встановлення відповідності або послідовності. Дай відповідь чітким списком пар у форматі «1 — А, 2 — Б, 3 — В...» (або правильну послідовність) без зайвого тексту. Відповідай українською."
         case .openAnswer:
             return "\(intro) Це відкрите питання або коротке завдання. Сформулюй грамотну, лаконічну готову відповідь українською мовою (2–4 речення), яку можна одразу записати."
+        }
+    }
+
+    private static func microPromptText(
+        for profile: AIPromptProfile,
+        hasImage: Bool
+    ) -> String {
+        let intro = hasImage ? "На скріншоті тест або завдання." : "Нижче наведено текст тесту або завдання."
+        switch profile {
+        case .quickTest:
+            return "\(intro) Виведи ТІЛЬКИ 1–6 символів правильної відповіді: літеру варіанта (А, Б, В, Г) або точне число/слово. Жодних пояснень і зайвих слів."
+        case .mathLogic:
+            return "\(intro) Ретельно обчисли подумки й виведи ТІЛЬКИ фінальну правильну відповідь (літеру варіанта або число). Без кроків і пояснень."
+        case .matching:
+            return "\(intro) Виведи ТІЛЬКИ пари в ультракороткому форматі «1А 2Б 3В 4Г» без пояснень."
+        case .openAnswer:
+            return "\(intro) Дай максимально стислу готову відповідь в 1 коротке речення українською."
         }
     }
 

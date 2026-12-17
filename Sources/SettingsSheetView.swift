@@ -8,6 +8,7 @@ struct SettingsSheetView: View {
     let onClearCache: (@escaping () -> Void) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var audioSpeaker = WhisperAudioSpeaker.shared
     @State private var revealKey = false
     @State private var showClearAlert = false
     @State private var cacheCleared = false
@@ -20,6 +21,13 @@ struct SettingsSheetView: View {
     @State private var newSiteURL = ""
     @State private var showAddSiteForm = false
     @State private var showProviderOrder = false
+    @State private var isAISettingsUnlocked = false
+    @State private var versionTapCount = 0
+    @State private var lastVersionTapAt: TimeInterval = 0
+
+    private var showFullSettings: Bool {
+        !aiSettings.hideAISettingsEnabled || isAISettingsUnlocked
+    }
 
     private var provider: AIProvider {
         aiSettings.selectedProvider
@@ -60,13 +68,27 @@ struct SettingsSheetView: View {
     var body: some View {
         NavigationView {
             Form {
-                providerSelectorSection
-                connectionSection
-                modelSection
-                promptAndAppearanceSection
-                bookmarksSection
-                browserAndDisplaySection
+                if showFullSettings {
+                    providerSelectorSection
+                    connectionSection
+                    modelSection
+                    promptAndAppearanceSection
+                    immersiveWhisperSection
+                    bookmarksSection
+                    browserAndDisplaySection
+                } else {
+                    bookmarksSection
+                    neutralBrowserSection
+                }
                 versionSection
+            }
+            .onAppear {
+                audioSpeaker.refreshAudioRoute()
+            }
+            .onChange(of: aiSettings.hideAISettingsEnabled) { enabled in
+                if enabled {
+                    isAISettingsUnlocked = true
+                }
             }
             .navigationTitle("Налаштування")
             .navigationBarTitleDisplayMode(.inline)
@@ -961,6 +983,302 @@ struct SettingsSheetView: View {
         }
     }
 
+    // MARK: - Immersive Fullscreen & Whisper Mode
+
+    private var immersiveWhisperSection: some View {
+        Section(
+            header: Text("Повний екран і «Шепіт»"),
+            footer: Text("У повноекранному режимі (кнопка ⤢ або тап 2 пальцями) плашка завантаження ШІ повністю прихована, а відповідь з'являється у максимально непомітному вигляді.")
+        ) {
+            Button(action: {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    if aiSettings.isExamPresetActive {
+                        aiSettings.restoreNormalPreset()
+                        Haptics.selection()
+                    } else {
+                        aiSettings.applyExamPreset()
+                        Haptics.success()
+                    }
+                }
+            }) {
+                HStack(spacing: 10) {
+                    Image(systemName: aiSettings.isExamPresetActive ? "checkmark.shield.fill" : "shield.lefthalf.filled")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(aiSettings.isExamPresetActive ? .green : .accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(aiSettings.isExamPresetActive ? "Режим іспиту активний" : "Увімкнути «Режим іспиту» в 1 клік")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.primary)
+                        Text(
+                            aiSettings.isExamPresetActive
+                                ? "Натисніть, щоб повернути стандартні налаштування."
+                                : "Мікро-відповідь + вібро-код + авто-зникнення 3 с + анти-сон + стелс ховає панелі."
+                        )
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 2)
+            }
+
+            Toggle(isOn: $aiSettings.autoSolveOnQuestionChange) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Авто-ШІ на нове питання (Hands-Free)", systemImage: "wand.and.stars")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("У повному екрані сам помічає зміну питання на сторінці (ігнорує таймер) й автоматично запитує вибраний ШІ.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Toggle(isOn: $aiSettings.whisperMicroAnswerEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Мікро-відповідь (лише літера / число)", systemImage: "textformat.abc")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("У повному екрані ШІ відповідає в 1–6 символів (напр. «Б», «42» або «1В 2А 3Г»).")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Toggle(isOn: $aiSettings.whisperHoldToPeek) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Тримай, щоб бачити (Hold-to-Peek)", systemImage: "hand.point.up.left.fill")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Відповідь не показується сама — лише тихий мікро-вібросигнал «готово». Видно тільки поки тримаєте палець у лівому нижньому кутку.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if !aiSettings.whisperHoldToPeek {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label("Авто-зникнення «шепоту»", systemImage: "timer")
+                            .font(.system(size: 14, weight: .medium))
+                        Spacer()
+                        Text(aiSettings.whisperAutoFadeSeconds == 0 ? "Вимк." : "\(aiSettings.whisperAutoFadeSeconds) с")
+                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.secondary)
+                    }
+                    Picker("Авто-зникнення", selection: $aiSettings.whisperAutoFadeSeconds) {
+                        Text("Вимк.").tag(0)
+                        Text("3 с").tag(3)
+                        Text("5 с").tag(5)
+                        Text("8 с").tag(8)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                .padding(.vertical, 2)
+            }
+
+            Toggle(isOn: $aiSettings.whisperHapticCodeEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Вібро-код відповіді (1–4 стуки)", systemImage: "waveform.path")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Беззвучно простукує в руку: 1 = А, 2 = Б, 3 = В, 4 = Г (5 = Д).")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if aiSettings.whisperHapticCodeEnabled {
+                Toggle(isOn: $aiSettings.whisperHapticOnlyMode) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Лише вібро (0 пікселів на екрані)")
+                            .font(.system(size: 13.5, weight: .medium))
+                        Text("Якщо ШІ визначив варіант А–Д (1–5), на екрані нічого не показується. Утримання лівого нижнього кутка все одно покаже текст.")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(.secondary)
+                    }
+                }
+
+                Button(action: {
+                    Haptics.playAnswerCode(2)
+                }) {
+                    Label("Перевірити вібро-код (2 стуки = Б)", systemImage: "iphone.radiowaves.left.and.right")
+                        .font(.system(size: 13.5, weight: .medium))
+                }
+            }
+
+            Toggle(isOn: $aiSettings.whisperAudioEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Шепіт у навушник (AirPods / BT)", systemImage: "airpodspro")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Тихо надиктовує відповідь українською. Суворо тільки в навушники — у динамік iPhone ніколи не прозвучить.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if aiSettings.whisperAudioEnabled {
+                HStack(spacing: 6) {
+                    Image(systemName: audioSpeaker.isHeadphonesConnected ? "checkmark.circle.fill" : "speaker.slash.fill")
+                        .font(.system(size: 13))
+                        .foregroundColor(audioSpeaker.isHeadphonesConnected ? .green : .orange)
+                    Text(
+                        audioSpeaker.isHeadphonesConnected
+                            ? "Навушники підключено — готово"
+                            : "Динамік заблоковано — підключіть навушники"
+                    )
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(audioSpeaker.isHeadphonesConnected ? .green : .secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Гучність у навушнику")
+                            .font(.system(size: 13.5, weight: .medium))
+                        Spacer()
+                        Text("\(Int((aiSettings.whisperAudioVolume * 100).rounded()))%")
+                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.secondary)
+                    }
+                    Slider(value: $aiSettings.whisperAudioVolume, in: 0.10...1.0, step: 0.05)
+                }
+
+                Button(action: {
+                    audioSpeaker.refreshAudioRoute()
+                    if !audioSpeaker.speak("Варіант Б", volume: aiSettings.whisperAudioVolume) {
+                        Haptics.error()
+                    }
+                }) {
+                    Label("Перевірити шепіт у навушник", systemImage: "headphones")
+                        .font(.system(size: 13.5, weight: .medium))
+                }
+                .disabled(!audioSpeaker.isHeadphonesConnected)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Помітність «шепоту»")
+                        .font(.system(size: 14, weight: .medium))
+                    Spacer()
+                    Text("\(Int((aiSettings.whisperOpacity * 100).rounded()))%")
+                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.secondary)
+                }
+                Slider(value: $aiSettings.whisperOpacity, in: 0.20...0.65, step: 0.05)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Розмір шрифту «шепоту»")
+                        .font(.system(size: 14, weight: .medium))
+                    Spacer()
+                    Text(String(format: "%.1f pt", aiSettings.whisperFontSize))
+                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.secondary)
+                }
+                Slider(value: $aiSettings.whisperFontSize, in: 9.0...12.5, step: 0.5)
+            }
+
+            HStack {
+                Text("Попередній вигляд:")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                Spacer()
+                Text("Б — 42")
+                    .font(.system(size: CGFloat(aiSettings.whisperFontSize), weight: .regular))
+                    .foregroundColor(Color.primary.opacity(aiSettings.whisperOpacity))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color(uiColor: .systemBackground).opacity(min(0.78, aiSettings.whisperOpacity + 0.24)))
+                    )
+            }
+            .padding(.vertical, 2)
+
+            Toggle(isOn: $aiSettings.hideAISettingsEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Прихований режим Налаштувань", systemImage: "lock.shield.fill")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("По шестерні відкриються лише звичайні налаштування браузера. Щоб відкрити ШІ: 3 швидких тапи або утримання по «Версія додатка» внизу.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+    }
+
+    /// Clean disguised browser-only settings shown when Hidden Settings Mode is locked.
+    private var neutralBrowserSection: some View {
+        Section(header: Text("Браузер і екран")) {
+            HStack {
+                Label("Масштаб сторінок", systemImage: "textformat.size.larger")
+                    .font(.system(size: 14, weight: .medium))
+                Spacer()
+                HStack(spacing: 6) {
+                    Button(action: {
+                        Haptics.selection()
+                        aiSettings.adjustZoom(by: -10)
+                    }) {
+                        Text("A−")
+                            .font(.system(size: 13, weight: .semibold))
+                            .frame(width: 32, height: 28)
+                            .background(Color(uiColor: .secondarySystemFill))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(aiSettings.pageZoomPercent <= 70)
+
+                    Button(action: {
+                        Haptics.selection()
+                        aiSettings.pageZoomPercent = 100
+                    }) {
+                        Text("\(aiSettings.pageZoomPercent)%")
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .frame(minWidth: 46, minHeight: 28)
+                            .foregroundColor(.primary)
+                    }
+                    .buttonStyle(.borderless)
+
+                    Button(action: {
+                        Haptics.selection()
+                        aiSettings.adjustZoom(by: 10)
+                    }) {
+                        Text("A+")
+                            .font(.system(size: 13, weight: .semibold))
+                            .frame(width: 32, height: 28)
+                            .background(Color(uiColor: .secondarySystemFill))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(aiSettings.pageZoomPercent >= 150)
+                }
+            }
+
+            Toggle(isOn: $aiSettings.keepScreenAwake) {
+                Label("Не вимикати екран", systemImage: "sun.max.fill")
+                    .font(.system(size: 14, weight: .medium))
+            }
+
+            Toggle(isOn: $aiSettings.adBlockEnabled) {
+                Label("Блокувальник реклами", systemImage: "hand.raised.fill")
+                    .font(.system(size: 14, weight: .medium))
+            }
+
+            Toggle(isOn: $aiSettings.desktopModeEnabled) {
+                Label("Версія сайтів для ПК", systemImage: "desktopcomputer")
+                    .font(.system(size: 14, weight: .medium))
+            }
+
+            Button(role: .destructive, action: { showClearAlert = true }) {
+                HStack {
+                    Label("Очистити кеш і cookies", systemImage: "trash")
+                    Spacer()
+                    if cacheCleared {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(.green)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
+            }
+        }
+    }
+
     private var versionSection: some View {
         Section {
             HStack {
@@ -968,11 +1286,41 @@ struct SettingsSheetView: View {
                     .foregroundColor(.secondary)
                 Spacer()
                 let appName = Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String ?? "WebLite"
-                let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.8.1"
+                let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.9.0"
                 Text("\(appName) \(appVersion)")
                     .foregroundColor(.secondary)
             }
             .font(.system(size: 13))
+            .contentShape(Rectangle())
+            .onLongPressGesture(minimumDuration: 0.6) {
+                unlockHiddenSettingsIfNeeded()
+            }
+            .onTapGesture {
+                handleVersionRowTap()
+            }
+        }
+    }
+
+    private func handleVersionRowTap() {
+        guard aiSettings.hideAISettingsEnabled && !isAISettingsUnlocked else { return }
+        let now = Date().timeIntervalSince1970
+        if now - lastVersionTapAt > 1.2 {
+            versionTapCount = 1
+        } else {
+            versionTapCount += 1
+        }
+        lastVersionTapAt = now
+        if versionTapCount >= 3 {
+            versionTapCount = 0
+            unlockHiddenSettingsIfNeeded()
+        }
+    }
+
+    private func unlockHiddenSettingsIfNeeded() {
+        guard aiSettings.hideAISettingsEnabled && !isAISettingsUnlocked else { return }
+        Haptics.selection()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            isAISettingsUnlocked = true
         }
     }
 

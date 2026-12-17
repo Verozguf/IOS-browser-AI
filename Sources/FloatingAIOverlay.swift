@@ -11,6 +11,13 @@ struct FloatingAIOverlay: View {
     let historyCount: Int
     let cardOpacity: Double
     let compactPillMode: Bool
+    let isImmersiveMode: Bool
+    let whisperOpacity: Double
+    let whisperFontSize: Double
+    let whisperAutoFadeSeconds: Int
+    let whisperHoldToPeek: Bool
+    let whisperSuppressVisual: Bool
+    let isPeekingWhisper: Bool
     let isLowPowerMode: Bool
     let verifyButtonLabel: String?
     let onCancel: () -> Void
@@ -31,6 +38,7 @@ struct FloatingAIOverlay: View {
     @State private var keepExpandedOnHistoryNav = false
     @State private var didCopy = false
     @State private var copyFeedbackID = UUID()
+    @State private var autoFadeToken = UUID()
     @State private var isPulsing = false
     @State private var showFollowUpInput = false
     @State private var followUpText = ""
@@ -64,8 +72,22 @@ struct FloatingAIOverlay: View {
     private let minBodyHeight: CGFloat = 26
     private let maxAutoBodyHeight: CGFloat = 148
 
+    private var shouldRenderWhisperText: Bool {
+        if whisperHoldToPeek || whisperSuppressVisual {
+            return isPeekingWhisper
+        }
+        return true
+    }
+
     private var isVisible: Bool {
-        isLoading || entry != nil
+        if isImmersiveMode {
+            guard entry != nil else { return false }
+            if isShowingWhisper {
+                return shouldRenderWhisperText
+            }
+            return true
+        }
+        return isLoading || entry != nil
     }
 
     private var isDragging: Bool {
@@ -114,10 +136,17 @@ struct FloatingAIOverlay: View {
         return entry.provider.accentColor
     }
 
+    /// Ultra-discreet footnote style in Immersive Fullscreen mode:
+    /// no loading banner, no dark card, no colors or shadows — only readable up close.
+    private var isShowingWhisper: Bool {
+        guard isImmersiveMode, let currentEntry = entry else { return false }
+        return expandedEntryID != currentEntry.id
+    }
+
     /// Deterministic minimized state: eliminates SwiftUI onChange timing races so
     /// compact mini-pill ("droplet") mode always renders as a tiny pill on Frame 1.
     private var isShowingPill: Bool {
-        guard let currentEntry = entry else { return false }
+        guard !isShowingWhisper, let currentEntry = entry else { return false }
         if manuallyMinimized { return true }
         guard compactPillMode else { return false }
         if currentEntry.isError || currentEntry.isDetailed { return false }
@@ -128,7 +157,7 @@ struct FloatingAIOverlay: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                if isLoading && entry == nil {
+                if isLoading && entry == nil && !isImmersiveMode {
                     loadingPill(in: geo.size)
                         .background(sizeReader)
                         .scaleEffect(isDragging ? 1.025 : 1.0)
@@ -136,20 +165,26 @@ struct FloatingAIOverlay: View {
                         .opacity(min(max(cardOpacity + 0.05, 0.55), 1.0))
                         .offset(liveClampedOffset(in: geo.size))
                         .transition(.scale(scale: 0.90).combined(with: .opacity))
-                } else if let currentEntry = entry {
+                } else if let currentEntry = entry, (!isShowingWhisper || shouldRenderWhisperText) {
                     Group {
-                        if isShowingPill {
+                        if isShowingWhisper {
+                            whisperAnswerView(entry: currentEntry, in: geo.size)
+                        } else if isShowingPill {
                             minimizedPill(entry: currentEntry, in: geo.size)
                         } else {
                             expandedCard(entry: currentEntry, in: geo.size)
                         }
                     }
                     .background(sizeReader)
-                    .scaleEffect(isDragging ? 1.012 : 1.0)
+                    .scaleEffect(isDragging ? (isShowingWhisper ? 1.0 : 1.012) : 1.0)
                     .animation(dragScaleAnim, value: isDragging)
-                    .opacity(isDragging || isResizing || showFollowUpInput ? max(cardOpacity, 0.94) : cardOpacity)
+                    .opacity(
+                        isShowingWhisper
+                            ? 1.0
+                            : (isDragging || isResizing || showFollowUpInput ? max(cardOpacity, 0.94) : cardOpacity)
+                    )
                     .offset(liveClampedOffset(in: geo.size))
-                    .transition(.scale(scale: 0.93).combined(with: .opacity))
+                    .transition(isShowingWhisper ? .opacity : .scale(scale: 0.93).combined(with: .opacity))
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
@@ -157,6 +192,8 @@ struct FloatingAIOverlay: View {
             .animation(uiAnim, value: isLoading)
             .animation(uiAnim, value: entry?.id)
             .animation(uiAnim, value: isShowingPill)
+            .animation(.easeInOut(duration: 0.16), value: isShowingWhisper)
+            .animation(.easeOut(duration: isPeekingWhisper ? 0.08 : 0.05), value: isPeekingWhisper)
             .animation(uiAnim, value: showFollowUpInput)
         }
         .allowsHitTesting(isVisible)
@@ -172,11 +209,13 @@ struct FloatingAIOverlay: View {
             followUpText = ""
             isFollowUpFocused = false
             manuallyMinimized = false
+            autoFadeToken = UUID()
             if let id = newID {
                 if keepExpandedOnHistoryNav {
                     expandedEntryID = id
                     keepExpandedOnHistoryNav = false
                 }
+                scheduleWhisperAutoFadeIfNeeded()
             } else {
                 expandedEntryID = nil
                 keepExpandedOnHistoryNav = false
@@ -189,17 +228,55 @@ struct FloatingAIOverlay: View {
                 keepExpandedOnHistoryNav = false
                 showFollowUpInput = false
                 isFollowUpFocused = false
+                autoFadeToken = UUID()
                 if customBodyHeight == nil {
                     measuredTextHeight = 22
                 }
             } else {
                 didCopy = false
+                scheduleWhisperAutoFadeIfNeeded()
             }
         }
         .onChange(of: compactPillMode) { _ in
             manuallyMinimized = false
             expandedEntryID = nil
             keepExpandedOnHistoryNav = false
+        }
+        .onChange(of: isImmersiveMode) { _ in
+            manuallyMinimized = false
+            expandedEntryID = nil
+            keepExpandedOnHistoryNav = false
+            scheduleWhisperAutoFadeIfNeeded()
+        }
+        .onChange(of: whisperAutoFadeSeconds) { _ in
+            scheduleWhisperAutoFadeIfNeeded()
+        }
+        .onChange(of: whisperHoldToPeek) { _ in
+            scheduleWhisperAutoFadeIfNeeded()
+        }
+    }
+
+    private func scheduleWhisperAutoFadeIfNeeded() {
+        autoFadeToken = UUID()
+        guard isShowingWhisper,
+              !isStreaming,
+              !whisperHoldToPeek,
+              !whisperSuppressVisual,
+              whisperAutoFadeSeconds > 0,
+              let targetID = entry?.id else {
+            return
+        }
+        let token = autoFadeToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(whisperAutoFadeSeconds)) {
+            guard autoFadeToken == token,
+                  entry?.id == targetID,
+                  isShowingWhisper,
+                  !isStreaming,
+                  !isDragging,
+                  !isResizing else {
+                return
+            }
+            onClose()
         }
     }
 
@@ -224,6 +301,13 @@ struct FloatingAIOverlay: View {
     }
 
     private func activeCardSize(in container: CGSize) -> CGSize {
+        if entry != nil && isShowingWhisper {
+            let maxWhisperW = min(max(80, container.width - 36), 216)
+            return CGSize(
+                width: min(renderedCardSize.width, maxWhisperW),
+                height: min(renderedCardSize.height, 64)
+            )
+        }
         if entry != nil && !isShowingPill {
             return CGSize(
                 width: effectiveWidth(in: container),
@@ -257,6 +341,15 @@ struct FloatingAIOverlay: View {
     private func clampedOrigin(in container: CGSize) -> CGPoint {
         let currentSize = activeCardSize(in: container)
         let cardW = min(currentSize.width, max(1, container.width - edgePadding * 2))
+        let cardH = min(currentSize.height, max(1, container.height - edgePadding * 2))
+        if isShowingWhisper {
+            let bottomOffset: CGFloat = (whisperHoldToPeek || whisperSuppressVisual) ? 86 : 36
+            let defaultWhisper = CGPoint(
+                x: 12,
+                y: max(edgePadding, container.height - cardH - bottomOffset)
+            )
+            return clampedPoint(origin ?? defaultWhisper, in: container)
+        }
         let defaultX = (compactPillMode && isShowingPill)
             ? max(edgePadding, container.width - cardW - edgePadding)
             : (container.width - cardW) / 2
@@ -437,6 +530,45 @@ struct FloatingAIOverlay: View {
         return entry.text
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: - Ultra-Discreet Whisper Answer (Immersive Fullscreen)
+
+    private func whisperAnswerView(entry: AIAnswerEntry, in container: CGSize) -> some View {
+        let preview = pillPreviewText(for: entry)
+        let maxW = min(max(90, container.width - 36), 216)
+        let textAlpha = entry.isError ? max(0.20, whisperOpacity - 0.08) : whisperOpacity
+        let bgAlpha = min(0.78, whisperOpacity + 0.24)
+
+        return Text(preview)
+            .font(.system(size: CGFloat(whisperFontSize), weight: .regular))
+            .foregroundColor(Color.primary.opacity(textAlpha))
+            .lineLimit(3)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .frame(maxWidth: maxW, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color(uiColor: .systemBackground).opacity(bgAlpha))
+            )
+            .contentShape(Rectangle())
+            .onLongPressGesture(minimumDuration: 0.35) {
+                Haptics.selection()
+                autoFadeToken = UUID()
+                manuallyMinimized = false
+                expandedEntryID = entry.id
+            }
+            .onTapGesture {
+                autoFadeToken = UUID()
+                if isStreaming {
+                    onCancel()
+                } else {
+                    onClose()
+                }
+            }
+            .highPriorityGesture(dragGesture(in: container))
+            .accessibilityLabel("Тиха відповідь (тап — сховати, утримання — розгорнути)")
     }
 
     private func minimizedPill(entry: AIAnswerEntry, in container: CGSize) -> some View {

@@ -408,6 +408,7 @@ struct AIRequestConfig {
     let thinkingLevel: GeminiThinkingLevel
     let customPrompt: String
     let detailedOverride: Bool
+    var microAnswerOverride: Bool = false
     let chatMemoryEnabled: Bool
 
     var badgeText: String {

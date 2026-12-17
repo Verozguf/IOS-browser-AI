@@ -43,6 +43,11 @@ struct ContentView: View {
 
     @State private var isStealthActive = false
     @State private var lastStealthToggleAt: TimeInterval = 0
+    @State private var isPeekingWhisper = false
+    @State private var lastHapticHandledEntryID: UUID?
+    @State private var lastAutoSolvedFingerprint: String?
+    @State private var pendingAutoSolveFingerprint: String?
+    @State private var autoSolveWorkItem: DispatchWorkItem?
     @State private var modeToast: ModeToast?
     @State private var modeToastToken = UUID()
 
@@ -50,6 +55,16 @@ struct ContentView: View {
         let lowPower = powerMonitor.isLowPowerMode
         let isPrivacyShieldActive = isStealthActive || scenePhase != .active
         let verifyTarget = aiSettings.verificationTarget(for: viewModel.currentEntry)
+        let whisperSuppressVisual: Bool = {
+            guard isImmersiveMode,
+                  aiSettings.whisperHapticCodeEnabled,
+                  aiSettings.whisperHapticOnlyMode,
+                  let current = viewModel.currentEntry,
+                  !current.isError else {
+                return false
+            }
+            return Haptics.detectOptionNumber(from: current.text) != nil
+        }()
 
         VStack(spacing: 0) {
             if !isTopBarCollapsed && !isImmersiveMode {
@@ -122,6 +137,13 @@ struct ContentView: View {
                     historyCount: viewModel.answerHistory.count,
                     cardOpacity: aiSettings.cardOpacity,
                     compactPillMode: aiSettings.compactPillMode,
+                    isImmersiveMode: isImmersiveMode,
+                    whisperOpacity: aiSettings.whisperOpacity,
+                    whisperFontSize: aiSettings.whisperFontSize,
+                    whisperAutoFadeSeconds: aiSettings.whisperAutoFadeSeconds,
+                    whisperHoldToPeek: aiSettings.whisperHoldToPeek,
+                    whisperSuppressVisual: whisperSuppressVisual,
+                    isPeekingWhisper: isPeekingWhisper,
                     isLowPowerMode: lowPower,
                     verifyButtonLabel: verifyTarget?.label,
                     onCancel: {
@@ -257,35 +279,69 @@ struct ContentView: View {
                 }
 
                 if let toast = modeToast, !isPrivacyShieldActive {
-                    let toastTint: Color = toast.useAccentTint ? aiSettings.selectedProvider.accentColor : .orange
-                    HStack(spacing: 6) {
-                        Image(systemName: toast.icon)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor(toastTint)
-                        Text(toast.text)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundColor(.primary)
-                            .lineLimit(1)
+                    Group {
+                        if isImmersiveMode {
+                            Text(toast.text)
+                                .font(.system(size: 10.5, weight: .regular))
+                                .foregroundColor(Color.primary.opacity(0.42))
+                                .lineLimit(1)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule()
+                                        .fill(Color(uiColor: .systemBackground).opacity(0.65))
+                                )
+                        } else {
+                            let toastTint: Color = toast.useAccentTint ? aiSettings.selectedProvider.accentColor : .orange
+                            HStack(spacing: 6) {
+                                Image(systemName: toast.icon)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(toastTint)
+                                Text(toast.text)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(.primary)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(AdaptiveGlassBackground(isLowPowerMode: lowPower, style: .regular))
+                            .clipShape(Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(toastTint.opacity(0.35), lineWidth: 1)
+                            )
+                            .compositingGroup()
+                            .shadow(
+                                color: Color.black.opacity(lowPower ? 0.12 : 0.18),
+                                radius: lowPower ? 4 : 10,
+                                x: 0,
+                                y: lowPower ? 2 : 4
+                            )
+                        }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(AdaptiveGlassBackground(isLowPowerMode: lowPower, style: .regular))
-                    .clipShape(Capsule())
-                    .overlay(
-                        Capsule()
-                            .stroke(toastTint.opacity(0.35), lineWidth: 1)
-                    )
-                    .compositingGroup()
-                    .shadow(
-                        color: Color.black.opacity(lowPower ? 0.12 : 0.18),
-                        radius: lowPower ? 4 : 10,
-                        x: 0,
-                        y: lowPower ? 2 : 4
-                    )
-                    .padding(.bottom, isImmersiveMode ? 32 : 12)
+                    .padding(.bottom, isImmersiveMode ? 30 : 12)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .allowsHitTesting(false)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(isImmersiveMode ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+
+                if isImmersiveMode && !isPrivacyShieldActive && (aiSettings.whisperHoldToPeek || whisperSuppressVisual) && viewModel.currentEntry != nil {
+                    Color.clear
+                        .frame(width: 96, height: 74)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { _ in
+                                    if !isPeekingWhisper {
+                                        isPeekingWhisper = true
+                                    }
+                                }
+                                .onEnded { _ in
+                                    isPeekingWhisper = false
+                                }
+                        )
+                        .padding(.bottom, 4)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 }
 
                 if isImmersiveMode {
@@ -344,6 +400,18 @@ struct ContentView: View {
                     },
                     onToggleImmersive: {
                         toggleImmersiveMode(debounce: 0.25, showHint: true)
+                    },
+                    onToggleExamMode: {
+                        if aiSettings.isExamPresetActive {
+                            aiSettings.restoreNormalPreset()
+                            Haptics.selection()
+                            showModeToast(icon: "checkmark.circle", message: "Звичайний режим", useAccentTint: true)
+                        } else {
+                            aiSettings.applyExamPreset()
+                            enterImmersiveMode(showHint: false)
+                            Haptics.success()
+                            showModeToast(icon: "shield.lefthalf.filled", message: "Режим іспиту активовано", useAccentTint: true)
+                        }
                     },
                     onAnalyze: { triggerAIAnalysis() },
                     onConsensus: { triggerConsensus() },
@@ -487,9 +555,71 @@ struct ContentView: View {
         .onChange(of: scenePhase) { phase in
             if phase == .active {
                 aiSettings.applyIdleTimerSetting()
+                WhisperAudioSpeaker.shared.refreshAudioRoute()
                 if !isStealthActive {
                     viewModel.checkClipboardIfNeeded()
                 }
+                scheduleNextAutoSolvePollIfNeeded()
+            } else {
+                isPeekingWhisper = false
+                stopAutoSolvePolling()
+                Haptics.cancelAnswerCode()
+                WhisperAudioSpeaker.shared.stop()
+            }
+        }
+        .onChange(of: viewModel.isLoadingAI) { loading in
+            if loading {
+                isPeekingWhisper = false
+                Haptics.cancelAnswerCode()
+                WhisperAudioSpeaker.shared.stop()
+            } else if isImmersiveMode && !isStealthActive,
+                      let entry = viewModel.currentEntry,
+                      !entry.isError,
+                      entry.id != lastHapticHandledEntryID {
+                lastHapticHandledEntryID = entry.id
+                if aiSettings.whisperAudioEnabled {
+                    WhisperAudioSpeaker.shared.speak(entry.text, volume: aiSettings.whisperAudioVolume)
+                }
+                if aiSettings.whisperHapticCodeEnabled,
+                   let optionNumber = Haptics.detectOptionNumber(from: entry.text) {
+                    Haptics.playAnswerCode(optionNumber)
+                } else {
+                    Haptics.readyPulse()
+                }
+            }
+        }
+        .onChange(of: isStealthActive) { stealth in
+            if stealth {
+                isPeekingWhisper = false
+                stopAutoSolvePolling()
+                Haptics.cancelAnswerCode()
+                WhisperAudioSpeaker.shared.stop()
+            } else {
+                scheduleNextAutoSolvePollIfNeeded()
+            }
+        }
+        .onChange(of: isImmersiveMode) { immersive in
+            viewModel.suppressCompletionHaptic = immersive
+            if immersive {
+                captureAutoSolveBaseline()
+                scheduleNextAutoSolvePollIfNeeded()
+            } else {
+                isPeekingWhisper = false
+                lastAutoSolvedFingerprint = nil
+                pendingAutoSolveFingerprint = nil
+                stopAutoSolvePolling()
+                Haptics.cancelAnswerCode()
+                WhisperAudioSpeaker.shared.stop()
+            }
+        }
+        .onChange(of: aiSettings.autoSolveOnQuestionChange) { enabled in
+            if enabled {
+                captureAutoSolveBaseline()
+                scheduleNextAutoSolvePollIfNeeded()
+            } else {
+                lastAutoSolvedFingerprint = nil
+                pendingAutoSolveFingerprint = nil
+                stopAutoSolvePolling()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in
@@ -500,6 +630,86 @@ struct ContentView: View {
     private func handleDeviceShake() {
         guard aiSettings.stealthShakeEnabled else { return }
         toggleStealthMode(debounce: 0.65)
+    }
+
+    private func stopAutoSolvePolling() {
+        autoSolveWorkItem?.cancel()
+        autoSolveWorkItem = nil
+    }
+
+    private func scheduleNextAutoSolvePollIfNeeded() {
+        stopAutoSolvePolling()
+        guard aiSettings.autoSolveOnQuestionChange,
+              isImmersiveMode,
+              !isStealthActive,
+              scenePhase == .active else {
+            return
+        }
+        let work = DispatchWorkItem {
+            pollAutoSolveIfNeeded()
+        }
+        autoSolveWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
+    }
+
+    private func captureAutoSolveBaseline() {
+        guard aiSettings.autoSolveOnQuestionChange else { return }
+        pendingAutoSolveFingerprint = nil
+        viewModel.readPageTextFingerprint { fp in
+            if let fp = fp {
+                lastAutoSolvedFingerprint = fp
+            }
+        }
+    }
+
+    private func pollAutoSolveIfNeeded() {
+        guard aiSettings.autoSolveOnQuestionChange,
+              isImmersiveMode,
+              !isStealthActive,
+              scenePhase == .active else {
+            stopAutoSolvePolling()
+            return
+        }
+
+        guard activeSheet == nil,
+              !showCameraPicker,
+              !viewModel.isLoadingAI,
+              !viewModel.isPageLoading else {
+            scheduleNextAutoSolvePollIfNeeded()
+            return
+        }
+
+        viewModel.readPageTextFingerprint { fp in
+            defer { scheduleNextAutoSolvePollIfNeeded() }
+            guard let fp = fp,
+                  aiSettings.autoSolveOnQuestionChange,
+                  isImmersiveMode,
+                  !isStealthActive,
+                  !viewModel.isLoadingAI,
+                  !viewModel.isPageLoading else {
+                return
+            }
+
+            if lastAutoSolvedFingerprint == nil {
+                lastAutoSolvedFingerprint = fp
+                return
+            }
+
+            if fp == lastAutoSolvedFingerprint {
+                pendingAutoSolveFingerprint = nil
+                return
+            }
+
+            // Require the changed question text to stay stable across 1 poll tick (~1.8s)
+            // so page transitions finish before taking the AI snapshot.
+            if pendingAutoSolveFingerprint == fp {
+                lastAutoSolvedFingerprint = fp
+                pendingAutoSolveFingerprint = nil
+                triggerAIAnalysis()
+            } else {
+                pendingAutoSolveFingerprint = fp
+            }
+        }
     }
 
     private func toggleImmersiveMode(debounce: TimeInterval, showHint: Bool) {
@@ -671,11 +881,18 @@ struct ContentView: View {
     }
 
     private func triggerAIAnalysis() {
-        Haptics.medium()
+        viewModel.suppressCompletionHaptic = isImmersiveMode
+        if isImmersiveMode {
+            Haptics.light()
+            captureAutoSolveBaseline()
+        } else {
+            Haptics.medium()
+        }
         isEditingURL = false
         isCroppingRegion = false
         showQuickAsk = false
-        viewModel.analyzeScreen(configs: aiSettings.requestQueue(detailed: false))
+        let useMicro = isImmersiveMode && aiSettings.whisperMicroAnswerEnabled
+        viewModel.analyzeScreen(configs: aiSettings.requestQueue(detailed: false, microAnswer: useMicro))
     }
 
     private func triggerConsensus() {
@@ -814,8 +1031,8 @@ private struct ImmersiveEdgeHandle: View {
         } else {
             ZStack {
                 Capsule()
-                    .fill(Color.primary.opacity(isPressed ? 0.42 : (isLoadingAI ? 0.34 : 0.16)))
-                    .frame(width: isPressed ? 44 : (isLoadingAI ? 42 : 34), height: 3.5)
+                    .fill(Color.primary.opacity(isPressed ? 0.36 : (isLoadingAI ? 0.28 : 0.15)))
+                    .frame(width: isPressed ? 42 : (isLoadingAI ? 40 : 34), height: 3.5)
                     .overlay(
                         Capsule()
                             .stroke(Color(uiColor: .systemBackground).opacity(0.32), lineWidth: 0.5)
@@ -1403,6 +1620,7 @@ private struct BottomActionBar: View {
     let isLowPowerMode: Bool
     let onExpandTopBar: () -> Void
     let onToggleImmersive: () -> Void
+    let onToggleExamMode: () -> Void
     let onAnalyze: () -> Void
     let onConsensus: () -> Void
     let onShowModeToast: (String, String, Bool) -> Void
@@ -2037,6 +2255,13 @@ private struct BottomActionBar: View {
 
             Button(action: onToggleImmersive) {
                 Label("Повний екран (сховати меню)", systemImage: "arrow.up.left.and.arrow.down.right")
+            }
+
+            Button(action: onToggleExamMode) {
+                Label(
+                    aiSettings.isExamPresetActive ? "Вимкнути режим іспиту" : "Режим іспиту (все одразу)",
+                    systemImage: aiSettings.isExamPresetActive ? "checkmark.shield.fill" : "shield.lefthalf.filled"
+                )
             }
 
             Button(action: onToggleStealth) {

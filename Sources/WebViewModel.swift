@@ -480,6 +480,48 @@ final class WebViewModel: ObservableObject {
         streamingEntry = nil
     }
 
+    /// Read-only page text fingerprint used by Hands-Free Auto-AI to detect when the test
+    /// advances to a new question. Strips countdown timer digits so ticking clocks never misfire.
+    func readPageTextFingerprint(completion: @escaping (String?) -> Void) {
+        guard let webView = webView, !isPageLoading else {
+            completion(nil)
+            return
+        }
+        let js = """
+        (function() {
+            try {
+                var body = document.body;
+                if (!body) { return ''; }
+                return (body.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 650);
+            } catch (e) { return ''; }
+        })();
+        """
+        webView.evaluateJavaScript(js) { result, _ in
+            guard let raw = result as? String else {
+                completion(nil)
+                return
+            }
+            var normalized = raw
+            // Remove live countdown timers (e.g. "04:59", "12:34:56", "45 сек", "2 хв")
+            let timerPatterns = [
+                #"\b\d{1,2}:\d{2}(?::\d{2})?\b"#,
+                #"(?i)\b\d+\s*(?:сек\.?|с\.?|хв\.?|мин\.?|sec\.?|min\.?)\b"#,
+                #"\b\d+\s*/\s*\d+\b"#
+            ]
+            for pattern in timerPatterns {
+                if let regex = try? NSRegularExpression(pattern: pattern) {
+                    let range = NSRange(normalized.startIndex..., in: normalized)
+                    normalized = regex.stringByReplacingMatches(in: normalized, range: range, withTemplate: "")
+                }
+            }
+            let cleaned = normalized
+                .components(separatedBy: .whitespacesAndNewlines)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            completion(cleaned.count >= 25 ? cleaned : nil)
+        }
+    }
+
     func cancelAIRequest() {
         cancelActiveTasks()
         activeRequestID = UUID()
@@ -491,6 +533,8 @@ final class WebViewModel: ObservableObject {
         errorEntry = nil
         streamingEntry = nil
     }
+
+    var suppressCompletionHaptic = false
 
     func analyzeScreen(configs: [AIRequestConfig], followUp: AIFollowUpContext? = nil) {
         guard let primary = configs.first else { return }
@@ -1626,7 +1670,9 @@ final class WebViewModel: ObservableObject {
                             answerText: answerText
                         )
                     }
-                    Haptics.success()
+                    if !self.suppressCompletionHaptic {
+                        Haptics.success()
+                    }
 
                 case .failure(let error):
                     let nsError = error as NSError

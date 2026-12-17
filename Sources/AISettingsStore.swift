@@ -99,6 +99,50 @@ final class AISettingsStore: ObservableObject {
         didSet { defaults.set(immersiveTwoFingerTapEnabled, forKey: Keys.immersiveTwoFingerTapEnabled) }
     }
 
+    @Published var whisperHoldToPeek: Bool {
+        didSet { defaults.set(whisperHoldToPeek, forKey: Keys.whisperHoldToPeek) }
+    }
+
+    @Published var whisperHapticCodeEnabled: Bool {
+        didSet { defaults.set(whisperHapticCodeEnabled, forKey: Keys.whisperHapticCodeEnabled) }
+    }
+
+    @Published var whisperHapticOnlyMode: Bool {
+        didSet { defaults.set(whisperHapticOnlyMode, forKey: Keys.whisperHapticOnlyMode) }
+    }
+
+    @Published var whisperAutoFadeSeconds: Int {
+        didSet { defaults.set(whisperAutoFadeSeconds, forKey: Keys.whisperAutoFadeSeconds) }
+    }
+
+    @Published var whisperMicroAnswerEnabled: Bool {
+        didSet { defaults.set(whisperMicroAnswerEnabled, forKey: Keys.whisperMicroAnswerEnabled) }
+    }
+
+    @Published var whisperOpacity: Double {
+        didSet { defaults.set(whisperOpacity, forKey: Keys.whisperOpacity) }
+    }
+
+    @Published var whisperFontSize: Double {
+        didSet { defaults.set(whisperFontSize, forKey: Keys.whisperFontSize) }
+    }
+
+    @Published var autoSolveOnQuestionChange: Bool {
+        didSet { defaults.set(autoSolveOnQuestionChange, forKey: Keys.autoSolveOnQuestionChange) }
+    }
+
+    @Published var whisperAudioEnabled: Bool {
+        didSet { defaults.set(whisperAudioEnabled, forKey: Keys.whisperAudioEnabled) }
+    }
+
+    @Published var whisperAudioVolume: Double {
+        didSet { defaults.set(whisperAudioVolume, forKey: Keys.whisperAudioVolume) }
+    }
+
+    @Published var hideAISettingsEnabled: Bool {
+        didSet { defaults.set(hideAISettingsEnabled, forKey: Keys.hideAISettingsEnabled) }
+    }
+
     @Published var pageZoomPercent: Int {
         didSet { defaults.set(pageZoomPercent, forKey: Keys.pageZoomPercent) }
     }
@@ -139,6 +183,17 @@ final class AISettingsStore: ObservableObject {
         static let stealthHideAIButton = "app_stealth_hide_ai_button"
         static let stealthHideAllChrome = "app_stealth_hide_all_chrome"
         static let immersiveTwoFingerTapEnabled = "app_immersive_two_finger_tap"
+        static let whisperHoldToPeek = "app_whisper_hold_to_peek"
+        static let whisperHapticCodeEnabled = "app_whisper_haptic_code"
+        static let whisperHapticOnlyMode = "app_whisper_haptic_only"
+        static let whisperAutoFadeSeconds = "app_whisper_auto_fade_sec"
+        static let whisperMicroAnswerEnabled = "app_whisper_micro_answer"
+        static let whisperOpacity = "app_whisper_opacity"
+        static let whisperFontSize = "app_whisper_font_size"
+        static let autoSolveOnQuestionChange = "app_auto_solve_question"
+        static let whisperAudioEnabled = "app_whisper_audio_enabled"
+        static let whisperAudioVolume = "app_whisper_audio_volume"
+        static let hideAISettingsEnabled = "app_hide_ai_settings"
         static let pageZoomPercent = "browser_page_zoom"
         static let bookmarks = "browser_bookmarks_v1"
 
@@ -238,6 +293,37 @@ final class AISettingsStore: ObservableObject {
         self.immersiveTwoFingerTapEnabled = defaults.object(forKey: Keys.immersiveTwoFingerTapEnabled) != nil
             ? defaults.bool(forKey: Keys.immersiveTwoFingerTapEnabled)
             : true
+
+        self.whisperHoldToPeek = defaults.bool(forKey: Keys.whisperHoldToPeek)
+        self.whisperHapticCodeEnabled = defaults.bool(forKey: Keys.whisperHapticCodeEnabled)
+        self.whisperHapticOnlyMode = defaults.bool(forKey: Keys.whisperHapticOnlyMode)
+
+        let savedFade = defaults.object(forKey: Keys.whisperAutoFadeSeconds) != nil
+            ? defaults.integer(forKey: Keys.whisperAutoFadeSeconds)
+            : 5
+        self.whisperAutoFadeSeconds = [0, 3, 5, 8].contains(savedFade) ? savedFade : 5
+
+        self.whisperMicroAnswerEnabled = defaults.object(forKey: Keys.whisperMicroAnswerEnabled) != nil
+            ? defaults.bool(forKey: Keys.whisperMicroAnswerEnabled)
+            : true
+
+        let savedWhisperOpacity = defaults.object(forKey: Keys.whisperOpacity) != nil
+            ? defaults.double(forKey: Keys.whisperOpacity)
+            : 0.42
+        self.whisperOpacity = min(max(savedWhisperOpacity, 0.20), 0.65)
+
+        let savedWhisperFont = defaults.object(forKey: Keys.whisperFontSize) != nil
+            ? defaults.double(forKey: Keys.whisperFontSize)
+            : 10.5
+        self.whisperFontSize = min(max(savedWhisperFont, 9.0), 12.5)
+
+        self.autoSolveOnQuestionChange = defaults.bool(forKey: Keys.autoSolveOnQuestionChange)
+        self.whisperAudioEnabled = defaults.bool(forKey: Keys.whisperAudioEnabled)
+        let savedAudioVolume = defaults.object(forKey: Keys.whisperAudioVolume) != nil
+            ? defaults.double(forKey: Keys.whisperAudioVolume)
+            : 0.35
+        self.whisperAudioVolume = min(max(savedAudioVolume, 0.10), 1.0)
+        self.hideAISettingsEnabled = defaults.bool(forKey: Keys.hideAISettingsEnabled)
 
         let savedZoom = defaults.object(forKey: Keys.pageZoomPercent) != nil
             ? defaults.integer(forKey: Keys.pageZoomPercent)
@@ -371,6 +457,7 @@ final class AISettingsStore: ObservableObject {
     func requestConfig(
         for provider: AIProvider,
         detailed: Bool = false,
+        microAnswer: Bool = false,
         modelOverride: String? = nil,
         thinkingOverride: GeminiThinkingLevel? = nil
     ) -> AIRequestConfig {
@@ -387,6 +474,7 @@ final class AISettingsStore: ObservableObject {
             thinkingLevel: thinkingOverride ?? geminiThinkingLevel,
             customPrompt: customPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
             detailedOverride: detailed,
+            microAnswerOverride: microAnswer,
             chatMemoryEnabled: chatMemoryEnabled
         )
     }
@@ -395,8 +483,8 @@ final class AISettingsStore: ObservableObject {
         requestConfig(for: selectedProvider)
     }
 
-    func requestQueue(detailed: Bool = false) -> [AIRequestConfig] {
-        let primary = requestConfig(for: selectedProvider, detailed: detailed)
+    func requestQueue(detailed: Bool = false, microAnswer: Bool = false) -> [AIRequestConfig] {
+        let primary = requestConfig(for: selectedProvider, detailed: detailed, microAnswer: microAnswer)
         guard autoFallbackEnabled else { return [primary] }
 
         var queue = [primary]
@@ -440,6 +528,7 @@ final class AISettingsStore: ObservableObject {
                     requestConfig(
                         for: .gemini,
                         detailed: detailed,
+                        microAnswer: microAnswer,
                         modelOverride: step.modelID,
                         thinkingOverride: step.thinking
                     )
@@ -449,7 +538,7 @@ final class AISettingsStore: ObservableObject {
 
         // 2. Cross-provider fallbacks in user's custom priority order
         for candidate in orderedProviders where candidate != selectedProvider && isConfigured(provider: candidate) {
-            queue.append(requestConfig(for: candidate, detailed: detailed))
+            queue.append(requestConfig(for: candidate, detailed: detailed, microAnswer: microAnswer))
         }
         return queue
     }
@@ -617,6 +706,42 @@ final class AISettingsStore: ObservableObject {
 
         let badge = activeRequestConfig.badgeText
         return switchToPrecision ? "Точно · \(badge)" : "Швидко · \(badge)"
+    }
+
+    // MARK: - 1-Tap Exam Mode Preset
+
+    var isExamPresetActive: Bool {
+        whisperMicroAnswerEnabled &&
+            whisperHapticCodeEnabled &&
+            whisperAutoFadeSeconds == 3 &&
+            stealthHideAllChrome &&
+            keepScreenAwake &&
+            bypassMode == .stealth
+    }
+
+    func applyExamPreset() {
+        bypassMode = .stealth
+        keepScreenAwake = true
+        stealthHideAIButton = true
+        stealthHideAllChrome = true
+        compactPillMode = true
+        whisperMicroAnswerEnabled = true
+        whisperHapticCodeEnabled = true
+        whisperHoldToPeek = false
+        whisperAutoFadeSeconds = 3
+        whisperOpacity = min(whisperOpacity, 0.35)
+        whisperFontSize = min(whisperFontSize, 10.0)
+    }
+
+    func restoreNormalPreset() {
+        whisperHapticCodeEnabled = false
+        whisperHapticOnlyMode = false
+        whisperHoldToPeek = false
+        autoSolveOnQuestionChange = false
+        whisperAudioEnabled = false
+        whisperAutoFadeSeconds = 5
+        whisperOpacity = 0.42
+        whisperFontSize = 10.5
     }
 
     // MARK: - Bookmarks & Zoom
