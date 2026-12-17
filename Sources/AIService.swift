@@ -257,7 +257,13 @@ enum AIService {
     ) throws -> String {
         let statusCode = httpResponse?.statusCode ?? 200
 
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        let rawObject = try? JSONSerialization.jsonObject(with: data)
+        let json: [String: Any]
+        if let dict = rawObject as? [String: Any] {
+            json = dict
+        } else if let array = rawObject as? [[String: Any]], let first = array.first {
+            json = first
+        } else {
             if !(200...299).contains(statusCode) {
                 throw AIServiceError.httpError(statusCode)
             }
@@ -610,18 +616,32 @@ enum AIService {
     }
 
     fileprivate static func cleanReasoningTags(_ text: String) -> String {
-        let pattern = "(?s)<think>.*?</think>"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
-            return text
+        let pattern = "(?is)<think>.*?</think>"
+        var cleaned = text
+        if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
+            let range = NSRange(cleaned.startIndex..., in: cleaned)
+            cleaned = regex.stringByReplacingMatches(in: cleaned, options: [], range: range, withTemplate: "")
         }
-        let range = NSRange(text.startIndex..., in: text)
-        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
+        if let openRange = cleaned.range(of: "<think>", options: .caseInsensitive) {
+            let before = String(cleaned[..<openRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !before.isEmpty {
+                cleaned = before
+            } else {
+                cleaned.removeSubrange(openRange)
+            }
+        }
+        return cleaned
     }
 
     fileprivate static func cleanStreamingVisibleText(_ raw: String) -> (visible: String, insideThink: Bool) {
-        var cleaned = cleanReasoningTags(raw)
+        let pattern = "(?is)<think>.*?</think>"
+        var cleaned = raw
+        if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
+            let range = NSRange(cleaned.startIndex..., in: cleaned)
+            cleaned = regex.stringByReplacingMatches(in: cleaned, options: [], range: range, withTemplate: "")
+        }
         var insideThink = false
-        if let openRange = cleaned.range(of: "<think>") {
+        if let openRange = cleaned.range(of: "<think>", options: .caseInsensitive) {
             cleaned = String(cleaned[..<openRange.lowerBound])
             insideThink = true
         }

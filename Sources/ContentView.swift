@@ -32,9 +32,15 @@ struct ContentView: View {
     @State private var showFindInPage = false
     @State private var findQuery = ""
     @State private var showNotes = false
+    private struct ModeToast: Equatable {
+        let icon: String
+        let text: String
+        let useAccentTint: Bool
+    }
+
     @State private var isStealthActive = false
     @State private var lastStealthToggleAt: TimeInterval = 0
-    @State private var modeToastText: String?
+    @State private var modeToast: ModeToast?
     @State private var modeToastToken = UUID()
 
     var body: some View {
@@ -138,7 +144,7 @@ struct ContentView: View {
                         notes: $aiSettings.cheatSheetNotes,
                         cardOpacity: aiSettings.cardOpacity,
                         isLowPowerMode: lowPower,
-                        latestAIAnswer: viewModel.currentEntry?.isError == false ? viewModel.currentEntry?.text : nil,
+                        latestAIAnswer: (!viewModel.isLoadingAI && viewModel.currentEntry?.isError == false) ? viewModel.currentEntry?.text : nil,
                         onCopied: { viewModel.ignoreCurrentClipboard() },
                         onClose: {
                             withAnimation(powerMonitor.uiSpring) {
@@ -242,12 +248,13 @@ struct ContentView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                if let toast = modeToastText, !isStealthActive {
+                if let toast = modeToast, !isStealthActive {
+                    let toastTint: Color = toast.useAccentTint ? aiSettings.selectedProvider.accentColor : .orange
                     HStack(spacing: 6) {
-                        Image(systemName: aiSettings.isPrecisionMode ? "brain" : "bolt.fill")
+                        Image(systemName: toast.icon)
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor(aiSettings.isPrecisionMode ? aiSettings.selectedProvider.accentColor : .orange)
-                        Text(toast)
+                            .foregroundColor(toastTint)
+                        Text(toast.text)
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundColor(.primary)
                             .lineLimit(1)
@@ -258,10 +265,7 @@ struct ContentView: View {
                     .clipShape(Capsule())
                     .overlay(
                         Capsule()
-                            .stroke(
-                                (aiSettings.isPrecisionMode ? aiSettings.selectedProvider.accentColor : Color.orange).opacity(0.35),
-                                lineWidth: 1
-                            )
+                            .stroke(toastTint.opacity(0.35), lineWidth: 1)
                     )
                     .compositingGroup()
                     .shadow(
@@ -280,7 +284,7 @@ struct ContentView: View {
             .animation(powerMonitor.snappySpring, value: showQuickAsk)
             .animation(powerMonitor.snappySpring, value: showFindInPage)
             .animation(powerMonitor.uiSpring, value: showNotes)
-            .animation(powerMonitor.snappySpring, value: modeToastText)
+            .animation(powerMonitor.snappySpring, value: modeToast)
             .animation(.easeInOut(duration: 0.18), value: isCroppingRegion)
             .animation(.easeInOut(duration: 0.16), value: isStealthActive)
             .fullScreenCover(isPresented: $showCameraPicker) {
@@ -304,8 +308,8 @@ struct ContentView: View {
                 },
                 onAnalyze: { triggerAIAnalysis() },
                 onConsensus: { triggerConsensus() },
-                onShowModeToast: { message in
-                    showModeToast(message)
+                onShowModeToast: { icon, message, useAccentTint in
+                    showModeToast(icon: icon, message: message, useAccentTint: useAccentTint)
                 },
                 onStartCrop: {
                     Haptics.light()
@@ -458,7 +462,7 @@ struct ContentView: View {
         lastStealthToggleAt = Date().timeIntervalSince1970
         isCroppingRegion = false
         showQuickAsk = false
-        modeToastText = nil
+        modeToast = nil
         activeSheet = nil
         showCameraPicker = false
         viewModel.dismissClipboardSuggestion()
@@ -469,16 +473,16 @@ struct ContentView: View {
         Haptics.light()
     }
 
-    private func showModeToast(_ message: String) {
+    private func showModeToast(icon: String, message: String, useAccentTint: Bool) {
         let token = UUID()
         modeToastToken = token
         withAnimation(powerMonitor.snappySpring) {
-            modeToastText = message
+            modeToast = ModeToast(icon: icon, text: message, useAccentTint: useAccentTint)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.35) {
             guard modeToastToken == token else { return }
             withAnimation(.easeOut(duration: 0.2)) {
-                modeToastText = nil
+                modeToast = nil
             }
         }
     }
@@ -1166,7 +1170,7 @@ private struct BottomActionBar: View {
     let onExpandTopBar: () -> Void
     let onAnalyze: () -> Void
     let onConsensus: () -> Void
-    let onShowModeToast: (String) -> Void
+    let onShowModeToast: (String, String, Bool) -> Void
     let onStartCrop: () -> Void
     let onOpenQuickAsk: () -> Void
     let onOpenCamera: () -> Void
@@ -1328,7 +1332,8 @@ private struct BottomActionBar: View {
         return Button(action: {
             Haptics.selection()
             let label = aiSettings.togglePrecisionMode()
-            onShowModeToast(label)
+            let nowPrecision = aiSettings.isPrecisionMode
+            onShowModeToast(nowPrecision ? "brain" : "bolt.fill", label, nowPrecision)
         }) {
             Image(systemName: isPrecision ? "brain" : "bolt.fill")
                 .font(.system(size: 13.5, weight: .semibold))
@@ -1347,7 +1352,8 @@ private struct BottomActionBar: View {
             Button(action: {
                 Haptics.selection()
                 let label = aiSettings.togglePrecisionMode()
-                onShowModeToast(label)
+                let nowPrecision = aiSettings.isPrecisionMode
+                onShowModeToast(nowPrecision ? "brain" : "bolt.fill", label, nowPrecision)
             }) {
                 Label(
                     isPrecision ? "Перемкнути на Швидко" : "Перемкнути на Макс. точність",
@@ -1362,7 +1368,7 @@ private struct BottomActionBar: View {
                     Button(action: {
                         Haptics.selection()
                         aiSettings.promptProfile = profile
-                        onShowModeToast("Профіль · \(profile.shortTitle)")
+                        onShowModeToast(profile.iconName, "Профіль · \(profile.shortTitle)", true)
                     }) {
                         Label(
                             profile.title,
@@ -1379,7 +1385,7 @@ private struct BottomActionBar: View {
                     Button(action: {
                         Haptics.selection()
                         aiSettings.captureMode = mode
-                        onShowModeToast("Захоплення · \(mode.title)")
+                        onShowModeToast(mode.iconName, "Захоплення · \(mode.title)", true)
                     }) {
                         Label(
                             mode.menuTitle,
@@ -1397,7 +1403,7 @@ private struct BottomActionBar: View {
                         Button(action: {
                             Haptics.selection()
                             aiSettings.geminiThinkingLevel = level
-                            onShowModeToast("Мислення · \(level.title)")
+                            onShowModeToast("brain", "Мислення · \(level.title)", true)
                         }) {
                             Label(
                                 level.title,

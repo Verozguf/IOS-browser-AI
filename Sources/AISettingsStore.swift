@@ -447,7 +447,7 @@ final class AISettingsStore: ObservableObject {
                 modelLower.contains("neon") ||
                 modelLower.contains("carbon") ||
                 modelLower.contains("3.8-flash") ||
-                geminiThinkingLevel == .high
+                modelLower.contains("pro")
         case .openai:
             return !modelLower.contains("nano")
         case .anthropic:

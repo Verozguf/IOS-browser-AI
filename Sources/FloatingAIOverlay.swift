@@ -32,7 +32,6 @@ struct FloatingAIOverlay: View {
     @State private var didCopy = false
     @State private var copyFeedbackID = UUID()
     @State private var isPulsing = false
-    @State private var isStreamDotPulsing = false
     @State private var showFollowUpInput = false
     @State private var followUpText = ""
     @FocusState private var isFollowUpFocused: Bool
@@ -190,6 +189,9 @@ struct FloatingAIOverlay: View {
                 keepExpandedOnHistoryNav = false
                 showFollowUpInput = false
                 isFollowUpFocused = false
+                if customBodyHeight == nil {
+                    measuredTextHeight = 22
+                }
             } else {
                 didCopy = false
             }
@@ -459,16 +461,7 @@ struct FloatingAIOverlay: View {
                         .truncationMode(.tail)
 
                     if isStreaming {
-                        Circle()
-                            .fill(tint)
-                            .frame(width: 5, height: 5)
-                            .opacity(isStreamDotPulsing ? 1.0 : 0.25)
-                            .animation(
-                                .easeInOut(duration: isLowPowerMode ? 0.9 : 0.65).repeatForever(autoreverses: true),
-                                value: isStreamDotPulsing
-                            )
-                            .onAppear { isStreamDotPulsing = true }
-                            .onDisappear { isStreamDotPulsing = false }
+                        StreamingPulseDot(tint: tint, size: 5, isLowPowerMode: isLowPowerMode)
                     } else if !compactPillMode {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 10, weight: .semibold))
@@ -544,16 +537,7 @@ struct FloatingAIOverlay: View {
                             }
 
                             if isStreaming {
-                                Circle()
-                                    .fill(tint)
-                                    .frame(width: 6, height: 6)
-                                    .opacity(isStreamDotPulsing ? 1.0 : 0.25)
-                                    .animation(
-                                        .easeInOut(duration: isLowPowerMode ? 0.9 : 0.65).repeatForever(autoreverses: true),
-                                        value: isStreamDotPulsing
-                                    )
-                                    .onAppear { isStreamDotPulsing = true }
-                                    .onDisappear { isStreamDotPulsing = false }
+                                StreamingPulseDot(tint: tint, size: 6, isLowPowerMode: isLowPowerMode)
                             }
 
                             Spacer(minLength: 4)
@@ -900,6 +884,27 @@ private struct ResizeGripView: View {
             )
         }
         .frame(width: 16, height: 16)
+    }
+}
+
+private struct StreamingPulseDot: View {
+    let tint: Color
+    let size: CGFloat
+    let isLowPowerMode: Bool
+
+    @State private var isPulsing = false
+
+    var body: some View {
+        Circle()
+            .fill(tint)
+            .frame(width: size, height: size)
+            .opacity(isPulsing ? 1.0 : 0.25)
+            .animation(
+                .easeInOut(duration: isLowPowerMode ? 0.9 : 0.65).repeatForever(autoreverses: true),
+                value: isPulsing
+            )
+            .onAppear { isPulsing = true }
+            .onDisappear { isPulsing = false }
     }
 }
 
