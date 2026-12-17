@@ -44,11 +44,18 @@ final class WebViewModel: ObservableObject {
         let base64Image: String?
         let pageText: String?
         let directQuestion: String?
+        let sourceLabel: String?
 
-        init(base64Image: String?, pageText: String?, directQuestion: String? = nil) {
+        init(
+            base64Image: String?,
+            pageText: String?,
+            directQuestion: String? = nil,
+            sourceLabel: String? = nil
+        ) {
             self.base64Image = base64Image
             self.pageText = pageText
             self.directQuestion = directQuestion
+            self.sourceLabel = sourceLabel
         }
     }
 
@@ -92,8 +99,12 @@ final class WebViewModel: ObservableObject {
     @Published var answerHistory: [AIAnswerEntry] = []
     @Published var currentHistoryIndex: Int = 0
     @Published var errorEntry: AIAnswerEntry?
+    @Published private(set) var chatMemoryTurns: [AIChatTurn] = []
 
     private let maxHistoryCount = 15
+    private let maxChatMemoryTurns = 8
+    private let chatMemoryTTL: TimeInterval = 2 * 60 * 60
+    private let chatMemoryStorageKey = "ai_chat_memory_turns_v1"
     private var currentTask: URLSessionDataTask?
     private var secondaryTask: URLSessionDataTask?
     private var activeRequestID = UUID()
@@ -116,6 +127,11 @@ final class WebViewModel: ObservableObject {
         self.activeTabID = firstTab.id
         self.currentURL = startURL
         self.pageTitle = firstTab.title
+        self.chatMemoryTurns = Self.loadValidChatMemory(
+            key: chatMemoryStorageKey,
+            ttl: chatMemoryTTL,
+            maxCount: maxChatMemoryTurns
+        )
     }
 
     var canAddTab: Bool {
@@ -512,11 +528,14 @@ final class WebViewModel: ObservableObject {
                 self.loadingStatusText = "Аналіз..."
             }
 
+            let history = self.validChatHistory(enabled: primary.chatMemoryEnabled)
             guard let image = image else {
                 let payload = CapturedPayload(base64Image: nil, pageText: pageText)
                 self.executeQueue(
                     payload: payload,
                     followUp: followUp,
+                    chatHistory: history,
+                    recordToMemory: primary.chatMemoryEnabled,
                     configs: configs,
                     index: 0,
                     requestID: requestID,
@@ -547,6 +566,8 @@ final class WebViewModel: ObservableObject {
                     self.executeQueue(
                         payload: payload,
                         followUp: followUp,
+                        chatHistory: history,
+                        recordToMemory: primary.chatMemoryEnabled,
                         configs: configs,
                         index: 0,
                         requestID: requestID,
@@ -591,6 +612,7 @@ final class WebViewModel: ObservableObject {
                 return
             }
 
+            let history = self.validChatHistory(enabled: primary.chatMemoryEnabled)
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self = self else { return }
                 let optimizedImage = Self.downscaleImage(image, maxDimension: primary.quality.maxDimension)
@@ -604,13 +626,16 @@ final class WebViewModel: ObservableObject {
 
                 let payload = CapturedPayload(
                     base64Image: imageData.base64EncodedString(),
-                    pageText: nil
+                    pageText: nil,
+                    sourceLabel: "Виділена область екрана"
                 )
                 DispatchQueue.main.async {
                     guard self.activeRequestID == requestID else { return }
                     self.executeQueue(
                         payload: payload,
                         followUp: nil,
+                        chatHistory: history,
+                        recordToMemory: primary.chatMemoryEnabled,
                         configs: configs,
                         index: 0,
                         requestID: requestID,
@@ -638,9 +663,12 @@ final class WebViewModel: ObservableObject {
             loadingModelBadge = primary.badgeText
             loadingStatusText = "Детальніше..."
 
+            let history = validChatHistory(enabled: primary.chatMemoryEnabled, excludingEntryID: id)
             executeQueue(
                 payload: cachedPayload,
                 followUp: nil,
+                chatHistory: history,
+                recordToMemory: false,
                 configs: detailedConfigs,
                 index: 0,
                 requestID: requestID,
@@ -672,9 +700,12 @@ final class WebViewModel: ObservableObject {
             loadingModelBadge = primary.badgeText
             loadingStatusText = "Уточнення..."
 
+            let history = validChatHistory(enabled: primary.chatMemoryEnabled, excludingEntryID: id)
             executeQueue(
                 payload: cachedPayload,
                 followUp: context,
+                chatHistory: history,
+                recordToMemory: primary.chatMemoryEnabled,
                 configs: configs,
                 index: 0,
                 requestID: requestID,
@@ -701,9 +732,12 @@ final class WebViewModel: ObservableObject {
             loadingModelBadge = primary.badgeText
             loadingStatusText = "Перевірка (\(primary.badgeText))..."
 
+            // Keep verification independent by omitting prior answer from history
             executeQueue(
                 payload: cachedPayload,
                 followUp: nil,
+                chatHistory: [],
+                recordToMemory: false,
                 configs: configs,
                 index: 0,
                 requestID: requestID,
@@ -729,6 +763,7 @@ final class WebViewModel: ObservableObject {
         loadingModelBadge = primary.badgeText
         loadingStatusText = "Аналіз фото..."
 
+        let history = validChatHistory(enabled: primary.chatMemoryEnabled)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
             let optimizedImage = Self.downscaleImage(image, maxDimension: primary.quality.maxDimension)
@@ -742,13 +777,16 @@ final class WebViewModel: ObservableObject {
 
             let payload = CapturedPayload(
                 base64Image: imageData.base64EncodedString(),
-                pageText: nil
+                pageText: nil,
+                sourceLabel: "Фото із зошита/галереї"
             )
             DispatchQueue.main.async {
                 guard self.activeRequestID == requestID else { return }
                 self.executeQueue(
                     payload: payload,
                     followUp: nil,
+                    chatHistory: history,
+                    recordToMemory: primary.chatMemoryEnabled,
                     configs: configs,
                     index: 0,
                     requestID: requestID,
@@ -779,9 +817,12 @@ final class WebViewModel: ObservableObject {
             pageText: nil,
             directQuestion: trimmed
         )
+        let history = validChatHistory(enabled: primary.chatMemoryEnabled)
         executeQueue(
             payload: payload,
             followUp: nil,
+            chatHistory: history,
+            recordToMemory: primary.chatMemoryEnabled,
             configs: configs,
             index: 0,
             requestID: requestID,
@@ -865,6 +906,7 @@ final class WebViewModel: ObservableObject {
         secondary: AIRequestConfig,
         requestID: UUID
     ) {
+        let history = validChatHistory(enabled: primary.chatMemoryEnabled)
         var resultA: Result<String, Error>?
         var resultB: Result<String, Error>?
 
@@ -894,21 +936,27 @@ final class WebViewModel: ObservableObject {
                 \(ansB)
                 """
                 let badge = agreed ? "Збіг 2/2" : "\(primary.badgeText) + \(secondary.badgeText)"
-                self.appendEntry(
-                    AIAnswerEntry(
-                        text: combined,
-                        isError: false,
-                        modelBadge: badge,
-                        modelID: primary.modelID,
-                        provider: primary.provider,
-                        thinkingLevel: primary.thinkingLevel,
-                        isDetailed: false,
-                        usedFallback: false,
-                        isConsensus: true,
-                        consensusAgreed: agreed
-                    ),
-                    payload: payload
+                let entry = AIAnswerEntry(
+                    text: combined,
+                    isError: false,
+                    modelBadge: badge,
+                    modelID: primary.modelID,
+                    provider: primary.provider,
+                    thinkingLevel: primary.thinkingLevel,
+                    isDetailed: false,
+                    usedFallback: false,
+                    isConsensus: true,
+                    consensusAgreed: agreed
                 )
+                self.appendEntry(entry, payload: payload)
+                if primary.chatMemoryEnabled {
+                    self.recordChatTurn(
+                        entryID: entry.id,
+                        payload: payload,
+                        followUp: nil,
+                        answerText: agreed ? ansA : combined
+                    )
+                }
                 if agreed {
                     Haptics.success()
                 } else {
@@ -922,19 +970,25 @@ final class WebViewModel: ObservableObject {
 
                 (\(secondary.badgeText) не відповів: \(errB.localizedDescription))
                 """
-                self.appendEntry(
-                    AIAnswerEntry(
-                        text: text,
-                        isError: false,
-                        modelBadge: "\(primary.badgeText) (1/2)",
-                        modelID: primary.modelID,
-                        provider: primary.provider,
-                        thinkingLevel: primary.thinkingLevel,
-                        isConsensus: true,
-                        consensusAgreed: nil
-                    ),
-                    payload: payload
+                let entry = AIAnswerEntry(
+                    text: text,
+                    isError: false,
+                    modelBadge: "\(primary.badgeText) (1/2)",
+                    modelID: primary.modelID,
+                    provider: primary.provider,
+                    thinkingLevel: primary.thinkingLevel,
+                    isConsensus: true,
+                    consensusAgreed: nil
                 )
+                self.appendEntry(entry, payload: payload)
+                if primary.chatMemoryEnabled {
+                    self.recordChatTurn(
+                        entryID: entry.id,
+                        payload: payload,
+                        followUp: nil,
+                        answerText: ansA
+                    )
+                }
                 Haptics.success()
 
             case (.failure(let errA), .success(let ansB)):
@@ -944,19 +998,25 @@ final class WebViewModel: ObservableObject {
 
                 (\(primary.badgeText) не відповів: \(errA.localizedDescription))
                 """
-                self.appendEntry(
-                    AIAnswerEntry(
-                        text: text,
-                        isError: false,
-                        modelBadge: "\(secondary.badgeText) (1/2)",
-                        modelID: secondary.modelID,
-                        provider: secondary.provider,
-                        thinkingLevel: secondary.thinkingLevel,
-                        isConsensus: true,
-                        consensusAgreed: nil
-                    ),
-                    payload: payload
+                let entry = AIAnswerEntry(
+                    text: text,
+                    isError: false,
+                    modelBadge: "\(secondary.badgeText) (1/2)",
+                    modelID: secondary.modelID,
+                    provider: secondary.provider,
+                    thinkingLevel: secondary.thinkingLevel,
+                    isConsensus: true,
+                    consensusAgreed: nil
                 )
+                self.appendEntry(entry, payload: payload)
+                if primary.chatMemoryEnabled {
+                    self.recordChatTurn(
+                        entryID: entry.id,
+                        payload: payload,
+                        followUp: nil,
+                        answerText: ansB
+                    )
+                }
                 Haptics.success()
 
             case (.failure(let errA), .failure(let errB)):
@@ -974,6 +1034,7 @@ final class WebViewModel: ObservableObject {
                     pageText: payload.pageText,
                     followUp: nil,
                     directQuestion: payload.directQuestion,
+                    chatHistory: history,
                     config: config
                 )
             } catch {
@@ -1329,9 +1390,106 @@ final class WebViewModel: ObservableObject {
         return true
     }
 
+    func clearChatMemory() {
+        chatMemoryTurns = []
+        UserDefaults.standard.removeObject(forKey: chatMemoryStorageKey)
+        Haptics.light()
+    }
+
+    private func validChatHistory(enabled: Bool, excludingEntryID: UUID? = nil) -> [AIChatTurn] {
+        let now = Date()
+        let fresh = chatMemoryTurns.filter { now.timeIntervalSince($0.timestamp) <= chatMemoryTTL }
+        if fresh.count != chatMemoryTurns.count {
+            chatMemoryTurns = fresh
+            saveChatMemory()
+        }
+        guard enabled else { return [] }
+        if let excluded = excludingEntryID {
+            return fresh.filter { $0.entryID != excluded }
+        }
+        return fresh
+    }
+
+    private func recordChatTurn(
+        entryID: UUID,
+        payload: CapturedPayload,
+        followUp: AIFollowUpContext?,
+        answerText: String
+    ) {
+        let userSummary: String
+        if let followUp = followUp {
+            userSummary = "Уточнення: \(Self.trimmedExcerpt(followUp.userQuestion, maxLength: 500))"
+        } else if let direct = payload.directQuestion?.trimmingCharacters(in: .whitespacesAndNewlines), !direct.isEmpty {
+            userSummary = Self.trimmedExcerpt(direct, maxLength: 600)
+        } else if let text = payload.pageText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            userSummary = "Завдання зі сторінки: \(Self.trimmedExcerpt(text, maxLength: 700))"
+        } else {
+            userSummary = payload.sourceLabel ?? "Завдання зі скріншота"
+        }
+
+        let cleanAnswer = Self.trimmedExcerpt(answerText, maxLength: 900)
+        guard !userSummary.isEmpty, !cleanAnswer.isEmpty else { return }
+
+        let now = Date()
+        var updated = chatMemoryTurns.filter { now.timeIntervalSince($0.timestamp) <= chatMemoryTTL }
+        updated.append(
+            AIChatTurn(
+                entryID: entryID,
+                userSummary: userSummary,
+                assistantAnswer: cleanAnswer,
+                timestamp: now
+            )
+        )
+        if updated.count > maxChatMemoryTurns {
+            updated.removeFirst(updated.count - maxChatMemoryTurns)
+        }
+        chatMemoryTurns = updated
+        saveChatMemory()
+    }
+
+    private func saveChatMemory() {
+        if chatMemoryTurns.isEmpty {
+            UserDefaults.standard.removeObject(forKey: chatMemoryStorageKey)
+            return
+        }
+        if let encoded = try? JSONEncoder().encode(chatMemoryTurns) {
+            UserDefaults.standard.set(encoded, forKey: chatMemoryStorageKey)
+        }
+    }
+
+    private static func loadValidChatMemory(key: String, ttl: TimeInterval, maxCount: Int) -> [AIChatTurn] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([AIChatTurn].self, from: data) else {
+            return []
+        }
+        let now = Date()
+        let fresh = decoded.filter { now.timeIntervalSince($0.timestamp) <= ttl }
+        let trimmed = Array(fresh.suffix(maxCount))
+        if trimmed.count != decoded.count {
+            if trimmed.isEmpty {
+                UserDefaults.standard.removeObject(forKey: key)
+            } else if let encoded = try? JSONEncoder().encode(trimmed) {
+                UserDefaults.standard.set(encoded, forKey: key)
+            }
+        }
+        return trimmed
+    }
+
+    private static func trimmedExcerpt(_ raw: String, maxLength: Int) -> String {
+        let collapsed = raw
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        guard collapsed.count > maxLength else { return collapsed }
+        return String(collapsed.prefix(maxLength)) + "…"
+    }
+
     private func executeQueue(
         payload: CapturedPayload,
         followUp: AIFollowUpContext?,
+        chatHistory: [AIChatTurn],
+        recordToMemory: Bool,
         configs: [AIRequestConfig],
         index: Int,
         requestID: UUID,
@@ -1360,6 +1518,7 @@ final class WebViewModel: ObservableObject {
                 pageText: payload.pageText,
                 followUp: followUp,
                 directQuestion: payload.directQuestion,
+                chatHistory: chatHistory,
                 config: config
             )
         } catch {
@@ -1367,6 +1526,8 @@ final class WebViewModel: ObservableObject {
                 executeQueue(
                     payload: payload,
                     followUp: followUp,
+                    chatHistory: chatHistory,
+                    recordToMemory: recordToMemory,
                     configs: configs,
                     index: index + 1,
                     requestID: requestID,
@@ -1400,19 +1561,25 @@ final class WebViewModel: ObservableObject {
                         )
                         self.isLoadingAI = false
                         let badge = isFallbackAttempt ? "\(config.badgeText) (резерв)" : config.badgeText
-                        self.appendEntry(
-                            AIAnswerEntry(
-                                text: answerText,
-                                isError: false,
-                                modelBadge: badge,
-                                modelID: config.modelID,
-                                provider: config.provider,
-                                thinkingLevel: config.thinkingLevel,
-                                isDetailed: config.detailedOverride,
-                                usedFallback: isFallbackAttempt
-                            ),
-                            payload: payload
+                        let entry = AIAnswerEntry(
+                            text: answerText,
+                            isError: false,
+                            modelBadge: badge,
+                            modelID: config.modelID,
+                            provider: config.provider,
+                            thinkingLevel: config.thinkingLevel,
+                            isDetailed: config.detailedOverride,
+                            usedFallback: isFallbackAttempt
                         )
+                        self.appendEntry(entry, payload: payload)
+                        if recordToMemory {
+                            self.recordChatTurn(
+                                entryID: entry.id,
+                                payload: payload,
+                                followUp: followUp,
+                                answerText: answerText
+                            )
+                        }
                         Haptics.success()
                         return
                     } catch {
@@ -1426,6 +1593,8 @@ final class WebViewModel: ObservableObject {
                     self.executeQueue(
                         payload: payload,
                         followUp: followUp,
+                        chatHistory: chatHistory,
+                        recordToMemory: recordToMemory,
                         configs: configs,
                         index: index + 1,
                         requestID: requestID,

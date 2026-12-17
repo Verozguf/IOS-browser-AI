@@ -3,12 +3,15 @@ import UIKit
 
 struct SettingsSheetView: View {
     @ObservedObject var aiSettings: AISettingsStore
+    let chatMemoryCount: Int
+    let onClearChatMemory: () -> Void
     let onClearCache: (@escaping () -> Void) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var revealKey = false
     @State private var showClearAlert = false
     @State private var cacheCleared = false
+    @State private var memoryCleared = false
     @State private var testResult: ConnectionTestResult = .idle
     @State private var activeTestID = UUID()
     @State private var activeTestTask: URLSessionDataTask?
@@ -481,6 +484,40 @@ struct SettingsSheetView: View {
                     Text("Відповідь одразу з'являється крихітною пілюлею в кутку екрана. Натисніть на неї, щоб розгорнути.")
                         .font(.system(size: 11.5))
                         .foregroundColor(.secondary)
+                }
+            }
+
+            Toggle(isOn: $aiSettings.chatMemoryEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Пам'ять чату (контекст питань)")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("ШІ пам'ятає до 6 останніх питань і відповідей текстом (без важких скріншотів). Автоматично очищується через 2 год.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if chatMemoryCount > 0 || memoryCleared {
+                Button(action: {
+                    onClearChatMemory()
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                        memoryCleared = true
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            memoryCleared = false
+                        }
+                    }
+                }) {
+                    HStack {
+                        Label(
+                            memoryCleared ? "Пам'ять чату очищено" : "Новий чат (очистити пам'ять: \(chatMemoryCount))",
+                            systemImage: memoryCleared ? "checkmark.circle.fill" : "arrow.counterclockwise.circle"
+                        )
+                        .foregroundColor(memoryCleared ? .green : .accentColor)
+                        Spacer()
+                    }
+                    .font(.system(size: 13.5, weight: .medium))
                 }
             }
         }

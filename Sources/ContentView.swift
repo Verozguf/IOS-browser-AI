@@ -200,7 +200,11 @@ struct ContentView: View {
                         provider: aiSettings.selectedProvider,
                         modelBadge: aiSettings.activeRequestConfig.badgeText,
                         isLowPowerMode: lowPower,
+                        memoryCount: aiSettings.chatMemoryEnabled ? viewModel.chatMemoryTurns.count : 0,
                         question: $quickAskText,
+                        onClearMemory: {
+                            viewModel.clearChatMemory()
+                        },
                         onSubmit: {
                             submitQuickAsk()
                         },
@@ -341,6 +345,10 @@ struct ContentView: View {
             case .settings:
                 SettingsSheetView(
                     aiSettings: aiSettings,
+                    chatMemoryCount: viewModel.chatMemoryTurns.count,
+                    onClearChatMemory: {
+                        viewModel.clearChatMemory()
+                    },
                     onClearCache: { completion in
                         viewModel.clearWebsiteData(completion: completion)
                     }
@@ -1606,6 +1614,25 @@ private struct BottomActionBar: View {
                     aiSettings.compactPillMode ? "Міні-пілюля: Увімк." : "Режим міні-пілюлі",
                     systemImage: aiSettings.compactPillMode ? "checkmark.circle.fill" : "capsule"
                 )
+            }
+
+            Button(action: {
+                Haptics.selection()
+                aiSettings.chatMemoryEnabled.toggle()
+            }) {
+                let countSuffix = viewModel.chatMemoryTurns.isEmpty ? "" : " (\(viewModel.chatMemoryTurns.count))"
+                Label(
+                    aiSettings.chatMemoryEnabled ? "Пам'ять чату: Увімк.\(countSuffix)" : "Пам'ять чату: Вимк.",
+                    systemImage: aiSettings.chatMemoryEnabled ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right"
+                )
+            }
+
+            if !viewModel.chatMemoryTurns.isEmpty {
+                Button(action: {
+                    viewModel.clearChatMemory()
+                }) {
+                    Label("Новий чат (очистити пам'ять)", systemImage: "arrow.counterclockwise.circle")
+                }
             }
 
             Button(action: onOpenFindInPage) {

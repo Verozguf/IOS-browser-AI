@@ -385,6 +385,7 @@ struct AIRequestConfig {
     let thinkingLevel: GeminiThinkingLevel
     let customPrompt: String
     let detailedOverride: Bool
+    let chatMemoryEnabled: Bool
 
     var badgeText: String {
         let trimmedModel = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -428,8 +429,31 @@ struct AIRequestConfig {
             promptProfile: promptProfile,
             thinkingLevel: (detailed && thinkingLevel == .low) ? .medium : thinkingLevel,
             customPrompt: customPrompt,
-            detailedOverride: detailed
+            detailedOverride: detailed,
+            chatMemoryEnabled: chatMemoryEnabled
         )
+    }
+}
+
+struct AIChatTurn: Identifiable, Codable, Equatable {
+    let id: UUID
+    let entryID: UUID?
+    let userSummary: String
+    let assistantAnswer: String
+    let timestamp: Date
+
+    init(
+        id: UUID = UUID(),
+        entryID: UUID? = nil,
+        userSummary: String,
+        assistantAnswer: String,
+        timestamp: Date = Date()
+    ) {
+        self.id = id
+        self.entryID = entryID
+        self.userSummary = userSummary
+        self.assistantAnswer = assistantAnswer
+        self.timestamp = timestamp
     }
 }
 

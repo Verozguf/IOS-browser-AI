@@ -56,6 +56,7 @@ enum AIService {
         pageText: String? = nil,
         followUp: AIFollowUpContext? = nil,
         directQuestion: String? = nil,
+        chatHistory: [AIChatTurn] = [],
         config: AIRequestConfig,
         pingTextOverride: String? = nil
     ) throws -> URLRequest {
@@ -69,6 +70,20 @@ enum AIService {
 
         let isPing = pingTextOverride != nil
         let hasImage = base64Image != nil
+        let activeHistory: [AIChatTurn]
+        if !isPing && config.chatMemoryEnabled && !chatHistory.isEmpty {
+            activeHistory = Array(
+                chatHistory
+                    .filter {
+                        !$0.userSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                        !$0.assistantAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    }
+                    .suffix(6)
+            )
+        } else {
+            activeHistory = []
+        }
+
         var prompt: String
 
         if let override = pingTextOverride {
@@ -126,19 +141,28 @@ enum AIService {
             return try buildGeminiRequest(
                 base64Image: base64Image,
                 prompt: prompt,
+                chatHistory: activeHistory,
                 model: model,
                 apiKey: key,
                 thinkingLevel: config.thinkingLevel,
                 isPing: isPing
             )
         case .anthropic:
-            return try buildAnthropicRequest(base64Image: base64Image, prompt: prompt, model: model, apiKey: key, isPing: isPing)
+            return try buildAnthropicRequest(
+                base64Image: base64Image,
+                prompt: prompt,
+                chatHistory: activeHistory,
+                model: model,
+                apiKey: key,
+                isPing: isPing
+            )
         case .openrouter, .groq, .openai, .custom:
             return try buildOpenAICompatibleRequest(
                 provider: config.provider,
                 customEndpoint: config.customEndpoint,
                 base64Image: base64Image,
                 prompt: prompt,
+                chatHistory: activeHistory,
                 model: model,
                 apiKey: key
             )
@@ -276,6 +300,7 @@ enum AIService {
     private static func buildGeminiRequest(
         base64Image: String?,
         prompt: String,
+        chatHistory: [AIChatTurn],
         model: String,
         apiKey: String,
         thinkingLevel: GeminiThinkingLevel,
@@ -298,10 +323,24 @@ enum AIService {
             ])
         }
 
+        var contents: [[String: Any]] = []
+        for turn in chatHistory {
+            contents.append([
+                "role": "user",
+                "parts": [["text": turn.userSummary]]
+            ])
+            contents.append([
+                "role": "model",
+                "parts": [["text": turn.assistantAnswer]]
+            ])
+        }
+        contents.append([
+            "role": "user",
+            "parts": parts
+        ])
+
         var body: [String: Any] = [
-            "contents": [
-                ["parts": parts]
-            ]
+            "contents": contents
         ]
 
         if !isPing,
@@ -328,6 +367,7 @@ enum AIService {
         customEndpoint: String,
         base64Image: String?,
         prompt: String,
+        chatHistory: [AIChatTurn],
         model: String,
         apiKey: String
     ) throws -> URLRequest {
@@ -365,14 +405,19 @@ enum AIService {
             messageContent = prompt
         }
 
+        var messages: [[String: Any]] = []
+        for turn in chatHistory {
+            messages.append(["role": "user", "content": turn.userSummary])
+            messages.append(["role": "assistant", "content": turn.assistantAnswer])
+        }
+        messages.append([
+            "role": "user",
+            "content": messageContent
+        ])
+
         let body: [String: Any] = [
             "model": model,
-            "messages": [
-                [
-                    "role": "user",
-                    "content": messageContent
-                ]
-            ]
+            "messages": messages
         ]
 
         var request = URLRequest(url: url)
@@ -393,6 +438,7 @@ enum AIService {
     private static func buildAnthropicRequest(
         base64Image: String?,
         prompt: String,
+        chatHistory: [AIChatTurn],
         model: String,
         apiKey: String,
         isPing: Bool
@@ -415,15 +461,20 @@ enum AIService {
         }
         contentBlocks.append(["type": "text", "text": prompt])
 
+        var messages: [[String: Any]] = []
+        for turn in chatHistory {
+            messages.append(["role": "user", "content": turn.userSummary])
+            messages.append(["role": "assistant", "content": turn.assistantAnswer])
+        }
+        messages.append([
+            "role": "user",
+            "content": contentBlocks
+        ])
+
         let body: [String: Any] = [
             "model": model,
             "max_tokens": isPing ? 64 : 1024,
-            "messages": [
-                [
-                    "role": "user",
-                    "content": contentBlocks
-                ]
-            ]
+            "messages": messages
         ]
 
         var request = URLRequest(url: url)

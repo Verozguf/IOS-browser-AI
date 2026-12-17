@@ -4,7 +4,9 @@ struct QuickAskBar: View {
     let provider: AIProvider
     let modelBadge: String
     let isLowPowerMode: Bool
+    let memoryCount: Int
     @Binding var question: String
+    let onClearMemory: () -> Void
     let onSubmit: () -> Void
     let onClose: () -> Void
 
@@ -33,6 +35,25 @@ struct QuickAskBar: View {
                     }
                 }
 
+            if memoryCount > 0 {
+                Button(action: onClearMemory) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "bubble.left.and.bubble.right.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("\(memoryCount)")
+                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(provider.accentColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(provider.accentColor.opacity(0.14))
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.88))
+                .accessibilityLabel("Очистити пам'ять чату (\(memoryCount))")
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
+            }
+
             Button(action: onSubmit) {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 22))
@@ -55,6 +76,7 @@ struct QuickAskBar: View {
             .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.86))
             .accessibilityLabel("Закрити")
         }
+        .animation(.easeOut(duration: 0.16), value: memoryCount)
         .padding(.leading, 8)
         .padding(.trailing, 10)
         .padding(.vertical, 7)

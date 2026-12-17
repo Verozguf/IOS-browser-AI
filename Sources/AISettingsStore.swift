@@ -36,6 +36,10 @@ final class AISettingsStore: ObservableObject {
         didSet { defaults.set(autoFallbackEnabled, forKey: Keys.autoFallback) }
     }
 
+    @Published var chatMemoryEnabled: Bool {
+        didSet { defaults.set(chatMemoryEnabled, forKey: Keys.chatMemoryEnabled) }
+    }
+
     @Published var customPrompt: String {
         didSet { defaults.set(customPrompt, forKey: Keys.customPrompt) }
     }
@@ -107,6 +111,7 @@ final class AISettingsStore: ObservableObject {
         static let promptProfile = "ai_prompt_profile"
         static let geminiThinkingLevel = "ai_gemini_thinking_level"
         static let autoFallback = "ai_auto_fallback"
+        static let chatMemoryEnabled = "ai_chat_memory_enabled"
         static let customPrompt = "ai_custom_prompt"
         static let cardOpacity = "ai_card_opacity"
         static let compactPillMode = "ai_compact_pill_mode"
@@ -166,6 +171,10 @@ final class AISettingsStore: ObservableObject {
 
         self.autoFallbackEnabled = defaults.object(forKey: Keys.autoFallback) != nil
             ? defaults.bool(forKey: Keys.autoFallback)
+            : true
+
+        self.chatMemoryEnabled = defaults.object(forKey: Keys.chatMemoryEnabled) != nil
+            ? defaults.bool(forKey: Keys.chatMemoryEnabled)
             : true
 
         self.customPrompt = defaults.string(forKey: Keys.customPrompt) ?? ""
@@ -315,7 +324,8 @@ final class AISettingsStore: ObservableObject {
             promptProfile: promptProfile,
             thinkingLevel: thinkingOverride ?? geminiThinkingLevel,
             customPrompt: customPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
-            detailedOverride: detailed
+            detailedOverride: detailed,
+            chatMemoryEnabled: chatMemoryEnabled
         )
     }
 
