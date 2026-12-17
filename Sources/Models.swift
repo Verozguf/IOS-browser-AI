@@ -789,3 +789,41 @@ enum AIPromptProfile: String, CaseIterable, Identifiable {
     }
 }
 
+enum AppWorkMode: String, CaseIterable, Identifiable {
+    case atHome
+    case inClass
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .atHome: return "Вдома"
+        case .inClass: return "На уроці"
+        }
+    }
+
+    var segmentedTitle: String {
+        switch self {
+        case .atHome: return "🏠 Вдома"
+        case .inClass: return "🤫 На уроці"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .atHome: return "house.fill"
+        case .inClass: return "eye.slash.fill"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .atHome:
+            return "Усі меню, кнопки ШІ, статус «ШІ думає», повні картки відповідей та підказки відкриті й зручно видимі."
+        case .inClass:
+            return "Усе зайве сховано — лише чиста сторінка тесту й ледь помітна полоска по центру знизу. Без плашки «ШІ думає», відповідь — тихий «Шепіт», вібро-код або навушник."
+        }
+    }
+}
+
+

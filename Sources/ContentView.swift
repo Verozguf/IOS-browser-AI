@@ -256,7 +256,7 @@ struct ContentView: View {
                     .padding(.top, 10)
                     .frame(maxWidth: .infinity, alignment: .top)
                     .transition(.move(edge: .top).combined(with: .opacity))
-                } else if !isPrivacyShieldActive && !isCroppingRegion, let suggestion = viewModel.clipboardSuggestion {
+                } else if !isPrivacyShieldActive && !isImmersiveMode && !isCroppingRegion, let suggestion = viewModel.clipboardSuggestion {
                     ClipboardSuggestionBanner(
                         suggestion: suggestion,
                         accentColor: aiSettings.selectedProvider.accentColor,
@@ -529,7 +529,22 @@ struct ContentView: View {
         }
         .onAppear {
             aiSettings.applyIdleTimerSetting()
-            viewModel.checkClipboardIfNeeded()
+            let startsInClass = (aiSettings.workMode == .inClass)
+            isImmersiveMode = startsInClass
+            viewModel.suppressCompletionHaptic = startsInClass
+            if startsInClass {
+                captureAutoSolveBaseline()
+                scheduleNextAutoSolvePollIfNeeded()
+            } else {
+                viewModel.checkClipboardIfNeeded()
+            }
+        }
+        .onChange(of: aiSettings.workMode) { mode in
+            if mode == .inClass && !isImmersiveMode {
+                enterImmersiveMode(showHint: false)
+            } else if mode == .atHome && isImmersiveMode && !immersiveEnteredByStealth {
+                exitImmersiveMode()
+            }
         }
         .onChange(of: viewModel.activeTabID) { _ in
             isEditingURL = false
@@ -734,14 +749,17 @@ struct ContentView: View {
         closeFindInPage()
         viewModel.dismissClipboardSuggestion()
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        if aiSettings.workMode != .inClass {
+            aiSettings.workMode = .inClass
+        }
         withAnimation(powerMonitor.uiSpring) {
             isImmersiveMode = true
         }
         Haptics.light()
         if showHint && !isStealthActive {
             showModeToast(
-                icon: "arrow.up.left.and.arrow.down.right",
-                message: "Тап знизу — ШІ · 2 пальці — меню",
+                icon: "eye.slash.fill",
+                message: "На уроці · тап знизу — ШІ, 2 пальці — «Вдома»",
                 useAccentTint: true
             )
         }
@@ -750,11 +768,17 @@ struct ContentView: View {
     private func exitImmersiveMode() {
         lastImmersiveToggleAt = Date().timeIntervalSince1970
         immersiveEnteredByStealth = false
+        if aiSettings.workMode != .atHome {
+            aiSettings.workMode = .atHome
+        }
         withAnimation(powerMonitor.uiSpring) {
             isImmersiveMode = false
             isTopBarCollapsed = false
         }
         Haptics.selection()
+        if !isStealthActive {
+            showModeToast(icon: "house.fill", message: "Режим «Вдома»", useAccentTint: true)
+        }
     }
 
     private func triggerAIOnCleanPage() {
@@ -1140,7 +1164,7 @@ private struct TopBrowserBar: View {
                     .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.88))
                     .contextMenu {
                         Button(action: onEnterImmersive) {
-                            Label("Повний екран (сховати всі панелі)", systemImage: "arrow.up.left.and.arrow.down.right")
+                            Label("Режим «На уроці» (лише полоска знизу)", systemImage: "eye.slash.fill")
                         }
                         Button(action: {
                             Haptics.light()
@@ -1149,7 +1173,7 @@ private struct TopBrowserBar: View {
                             Label("Сховати лише верхню панель", systemImage: "chevron.up")
                         }
                     }
-                    .accessibilityLabel("Повний екран без меню")
+                    .accessibilityLabel("Режим «На уроці» (без меню)")
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
             }
@@ -2254,7 +2278,7 @@ private struct BottomActionBar: View {
             }
 
             Button(action: onToggleImmersive) {
-                Label("Повний екран (сховати меню)", systemImage: "arrow.up.left.and.arrow.down.right")
+                Label("Режим «На уроці» (лише полоска)", systemImage: "eye.slash.fill")
             }
 
             Button(action: onToggleExamMode) {

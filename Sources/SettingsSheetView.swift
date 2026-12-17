@@ -69,6 +69,7 @@ struct SettingsSheetView: View {
         NavigationView {
             Form {
                 if showFullSettings {
+                    workModeSection
                     providerSelectorSection
                     connectionSection
                     modelSection
@@ -125,6 +126,36 @@ struct SettingsSheetView: View {
         }
         .onChange(of: aiSettings.customEndpoint) { _ in
             if testResult != .idle { cancelConnectionTest() }
+        }
+    }
+
+    // MARK: - Work Mode (At Home / In Class)
+
+    private var workModeSection: some View {
+        Section(
+            header: Text("Режим роботи"),
+            footer: Text("Перемикати режими можна також прямо на екрані: кнопка ⤢ зверху, тап 2 пальцями або утримання полоски знизу.")
+        ) {
+            Picker("Режим роботи", selection: $aiSettings.workMode) {
+                ForEach(AppWorkMode.allCases) { mode in
+                    Text(mode.segmentedTitle).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: aiSettings.workMode) { _ in
+                Haptics.selection()
+            }
+
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: aiSettings.workMode.iconName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(aiSettings.workMode == .inClass ? .orange : .green)
+                    .padding(.top, 2)
+                Text(aiSettings.workMode.description)
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.vertical, 2)
         }
     }
 
@@ -987,8 +1018,8 @@ struct SettingsSheetView: View {
 
     private var immersiveWhisperSection: some View {
         Section(
-            header: Text("Повний екран і «Шепіт»"),
-            footer: Text("У повноекранному режимі (кнопка ⤢ або тап 2 пальцями) плашка завантаження ШІ повністю прихована, а відповідь з'являється у максимально непомітному вигляді.")
+            header: Text("Налаштування режиму «На уроці»"),
+            footer: Text("Усі ці параметри працюють у режимі «На уроці» (лише чиста сторінка й тонка полоска знизу). У режимі «Вдома» завжди відкритий повний інтерфейс.")
         ) {
             Button(action: {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {

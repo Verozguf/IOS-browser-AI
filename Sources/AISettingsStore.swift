@@ -143,6 +143,10 @@ final class AISettingsStore: ObservableObject {
         didSet { defaults.set(hideAISettingsEnabled, forKey: Keys.hideAISettingsEnabled) }
     }
 
+    @Published var workMode: AppWorkMode {
+        didSet { defaults.set(workMode.rawValue, forKey: Keys.workMode) }
+    }
+
     @Published var pageZoomPercent: Int {
         didSet { defaults.set(pageZoomPercent, forKey: Keys.pageZoomPercent) }
     }
@@ -160,6 +164,7 @@ final class AISettingsStore: ObservableObject {
 
     private enum Keys {
         static let selectedProvider = "ai_provider"
+        static let workMode = "app_work_mode_v1"
         static let providerOrder = "ai_provider_order_v1"
         static let customEndpoint = "ai_custom_endpoint"
         static let imageQuality = "ai_image_quality"
@@ -324,6 +329,9 @@ final class AISettingsStore: ObservableObject {
             : 0.35
         self.whisperAudioVolume = min(max(savedAudioVolume, 0.10), 1.0)
         self.hideAISettingsEnabled = defaults.bool(forKey: Keys.hideAISettingsEnabled)
+        let savedWorkMode = defaults.string(forKey: Keys.workMode)
+            .flatMap(AppWorkMode.init(rawValue:)) ?? .atHome
+        self.workMode = savedWorkMode
 
         let savedZoom = defaults.object(forKey: Keys.pageZoomPercent) != nil
             ? defaults.integer(forKey: Keys.pageZoomPercent)
@@ -720,6 +728,7 @@ final class AISettingsStore: ObservableObject {
     }
 
     func applyExamPreset() {
+        workMode = .inClass
         bypassMode = .stealth
         keepScreenAwake = true
         stealthHideAIButton = true
@@ -734,6 +743,7 @@ final class AISettingsStore: ObservableObject {
     }
 
     func restoreNormalPreset() {
+        workMode = .atHome
         whisperHapticCodeEnabled = false
         whisperHapticOnlyMode = false
         whisperHoldToPeek = false
