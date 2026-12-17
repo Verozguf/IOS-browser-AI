@@ -19,6 +19,7 @@ struct SettingsSheetView: View {
     @State private var newSiteTitle = ""
     @State private var newSiteURL = ""
     @State private var showAddSiteForm = false
+    @State private var showProviderOrder = false
 
     private var provider: AIProvider {
         aiSettings.selectedProvider
@@ -115,7 +116,7 @@ struct SettingsSheetView: View {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(AIProvider.allCases) { item in
+                        ForEach(aiSettings.orderedProviders) { item in
                             providerChip(for: item) {
                                 cancelConnectionTest()
                                 withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
@@ -128,6 +129,7 @@ struct SettingsSheetView: View {
                     }
                     .padding(.vertical, 4)
                 }
+                .animation(.spring(response: 0.28, dampingFraction: 0.84), value: aiSettings.orderedProviders)
                 .onAppear {
                     proxy.scrollTo(provider, anchor: .center)
                 }
@@ -141,6 +143,121 @@ struct SettingsSheetView: View {
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
                 }
+            }
+
+            Button(action: {
+                Haptics.light()
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                    showProviderOrder.toggle()
+                }
+            }) {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.accentColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Порядок ШІ (свайп і резерв)")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(.primary)
+                        Text("Змініть позиції для свайпу на кнопці ШІ та пріоритету резерву")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .rotationEffect(.degrees(showProviderOrder ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showProviderOrder {
+                VStack(spacing: 6) {
+                    ForEach(Array(aiSettings.orderedProviders.enumerated()), id: \.element.id) { index, item in
+                        HStack(spacing: 8) {
+                            Text("\(index + 1)")
+                                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                .foregroundColor(.secondary)
+                                .frame(width: 16, alignment: .center)
+
+                            Image(systemName: item.iconName)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(width: 24, height: 24)
+                                .background(item.accentColor)
+                                .clipShape(Circle())
+
+                            Text(item.displayName)
+                                .font(.system(size: 13.5, weight: item == provider ? .semibold : .medium))
+                                .foregroundColor(.primary)
+
+                            if aiSettings.isConfigured(provider: item) {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 6, height: 6)
+                            }
+
+                            Spacer(minLength: 4)
+
+                            Button(action: {
+                                withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                                    if aiSettings.moveProvider(item, by: -1) {
+                                        Haptics.selection()
+                                    }
+                                }
+                            }) {
+                                Image(systemName: "chevron.up")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(index == 0 ? .secondary.opacity(0.3) : .primary)
+                                    .frame(width: 28, height: 26)
+                                    .background(Color(uiColor: .secondarySystemFill))
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(index == 0)
+                            .accessibilityLabel("Підняти \(item.displayName)")
+
+                            Button(action: {
+                                withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                                    if aiSettings.moveProvider(item, by: 1) {
+                                        Haptics.selection()
+                                    }
+                                }
+                            }) {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(index == aiSettings.orderedProviders.count - 1 ? .secondary.opacity(0.3) : .primary)
+                                    .frame(width: 28, height: 26)
+                                    .background(Color(uiColor: .secondarySystemFill))
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(index == aiSettings.orderedProviders.count - 1)
+                            .accessibilityLabel("Опустити \(item.displayName)")
+                        }
+                        .padding(.vertical, 2)
+                    }
+
+                    if !aiSettings.isDefaultProviderOrder {
+                        HStack {
+                            Spacer()
+                            Button("Скинути порядок") {
+                                Haptics.light()
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                    aiSettings.resetProviderOrder()
+                                }
+                            }
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(.secondary)
+                            .buttonStyle(.borderless)
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+                .padding(.vertical, 4)
+                .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
         }
     }

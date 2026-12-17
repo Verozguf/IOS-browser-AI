@@ -153,6 +153,7 @@ struct AIModelPreset: Identifiable, Hashable {
 
 enum AIProvider: String, CaseIterable, Identifiable {
     case gemini
+    case deepseek
     case openrouter
     case groq
     case openai
@@ -164,6 +165,7 @@ enum AIProvider: String, CaseIterable, Identifiable {
     var displayName: String {
         switch self {
         case .gemini: return "Gemini"
+        case .deepseek: return "DeepSeek"
         case .openrouter: return "OpenRouter"
         case .groq: return "Groq"
         case .openai: return "OpenAI"
@@ -182,6 +184,7 @@ enum AIProvider: String, CaseIterable, Identifiable {
     var iconName: String {
         switch self {
         case .gemini: return "sparkles"
+        case .deepseek: return "drop.fill"
         case .openrouter: return "network"
         case .groq: return "bolt.fill"
         case .openai: return "bubble.left.and.bubble.right.fill"
@@ -193,6 +196,7 @@ enum AIProvider: String, CaseIterable, Identifiable {
     var accentColor: Color {
         switch self {
         case .gemini: return .purple
+        case .deepseek: return Color(red: 0.24, green: 0.44, blue: 0.96)
         case .openrouter: return .indigo
         case .groq: return .orange
         case .openai: return .green
@@ -204,6 +208,7 @@ enum AIProvider: String, CaseIterable, Identifiable {
     var keyPlaceholder: String {
         switch self {
         case .gemini: return "AIza..."
+        case .deepseek: return "sk-..."
         case .openrouter: return "sk-or-v1-..."
         case .groq: return "gsk_..."
         case .openai: return "sk-..."
@@ -219,6 +224,7 @@ enum AIProvider: String, CaseIterable, Identifiable {
     var consoleTitle: String? {
         switch self {
         case .gemini: return "Google AI Studio"
+        case .deepseek: return "DeepSeek Platform"
         case .openrouter: return "OpenRouter Keys"
         case .groq: return "Groq Console"
         case .openai: return "OpenAI API Keys"
@@ -230,6 +236,7 @@ enum AIProvider: String, CaseIterable, Identifiable {
     var consoleURL: URL? {
         switch self {
         case .gemini: return URL(string: "https://aistudio.google.com/apikey")
+        case .deepseek: return URL(string: "https://platform.deepseek.com/api_keys")
         case .openrouter: return URL(string: "https://openrouter.ai/keys")
         case .groq: return URL(string: "https://console.groq.com/keys")
         case .openai: return URL(string: "https://platform.openai.com/api-keys")
@@ -242,6 +249,8 @@ enum AIProvider: String, CaseIterable, Identifiable {
         switch self {
         case .gemini:
             return "Безкоштовний ключ у Google AI Studio. Ключ зберігається лише локально на вашому пристрої."
+        case .deepseek:
+            return "API-ключ із DeepSeek Platform. DeepSeek V4.1 Flash (deepseek-flash) нативно підтримує скріншоти та режим мислення."
         case .openrouter:
             return "Один ключ для десятків моделей (GPT, Claude, Gemini, Gemma, Nemotron), включно з безкоштовними (:free)."
         case .groq:
@@ -282,6 +291,19 @@ enum AIProvider: String, CaseIterable, Identifiable {
                     id: "gemini-4-neon",
                     displayName: "Gemini 4 Neon",
                     subtitle: "Максимальна точність для найскладніших завдань"
+                )
+            ]
+        case .deepseek:
+            return [
+                AIModelPreset(
+                    id: "deepseek-flash",
+                    displayName: "DeepSeek V4.1 Flash",
+                    subtitle: "Нативний Vision (скріншоти) + мислення, швидка й економна"
+                ),
+                AIModelPreset(
+                    id: "deepseek-v4-pro",
+                    displayName: "DeepSeek V4 Pro",
+                    subtitle: "Глибоке мислення для складних задач і математики"
                 )
             ]
         case .openrouter:
@@ -364,6 +386,7 @@ enum AIProvider: String, CaseIterable, Identifiable {
     var endpointURLString: String? {
         switch self {
         case .gemini: return nil
+        case .deepseek: return "https://api.deepseek.com/chat/completions"
         case .openrouter: return "https://openrouter.ai/api/v1/chat/completions"
         case .groq: return "https://api.groq.com/openai/v1/chat/completions"
         case .openai: return "https://api.openai.com/v1/chat/completions"
@@ -401,6 +424,11 @@ struct AIRequestConfig {
             if normalized == "gemini-3.5-flash-lite" { return "Gemini 3.5" }
             if normalized == "gemini-3.1-flash-lite" { return "Gemini 3.1" }
             return "Gemini"
+        case .deepseek:
+            let lower = trimmedModel.lowercased()
+            if lower.contains("pro") { return "DeepSeek Pro" }
+            if lower.contains("flash") { return "DeepSeek Flash" }
+            return "DeepSeek"
         case .openrouter:
             return "OpenRouter"
         case .groq:

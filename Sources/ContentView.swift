@@ -1577,8 +1577,8 @@ private struct BottomActionBar: View {
     }
 
     private func stepProvider(by delta: Int) {
-        let all = AIProvider.allCases
-        guard let index = all.firstIndex(of: activeProvider) else { return }
+        let all = aiSettings.orderedProviders
+        guard !all.isEmpty, let index = all.firstIndex(of: activeProvider) else { return }
         let nextIndex = (index + delta + all.count) % all.count
         swipeDirection = delta > 0 ? .trailing : .leading
         withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
@@ -1609,6 +1609,7 @@ private struct BottomActionBar: View {
     private var aiButtonGradient: [Color] {
         switch activeProvider {
         case .gemini: return [Color.indigo, Color.purple]
+        case .deepseek: return [Color(red: 0.18, green: 0.36, blue: 0.94), Color(red: 0.30, green: 0.56, blue: 0.98)]
         case .openrouter: return [Color.blue, Color.indigo]
         case .groq: return [Color.orange, Color.red.opacity(0.85)]
         case .openai: return [Color.green, Color.teal]
@@ -1619,7 +1620,7 @@ private struct BottomActionBar: View {
 
     private var providerDotsRow: some View {
         HStack(spacing: 4) {
-            ForEach(AIProvider.allCases) { item in
+            ForEach(aiSettings.orderedProviders) { item in
                 let isSelected = item == activeProvider
                 let isReady = aiSettings.isConfigured(provider: item)
 
@@ -1879,7 +1880,7 @@ private struct BottomActionBar: View {
 
             Divider()
 
-            ForEach(AIProvider.allCases) { provider in
+            ForEach(aiSettings.orderedProviders) { provider in
                 Button(action: {
                     Haptics.selection()
                     aiSettings.selectedProvider = provider

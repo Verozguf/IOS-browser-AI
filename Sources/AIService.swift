@@ -160,7 +160,7 @@ enum AIService {
                 stream: useStream,
                 isPing: isPing
             )
-        case .openrouter, .groq, .openai, .custom:
+        case .deepseek, .openrouter, .groq, .openai, .custom:
             return try buildOpenAICompatibleRequest(
                 provider: config.provider,
                 customEndpoint: config.customEndpoint,
@@ -284,7 +284,7 @@ enum AIService {
             rawText = parseGeminiText(from: json)
         case .anthropic:
             rawText = parseAnthropicText(from: json)
-        case .openrouter, .groq, .openai, .custom:
+        case .deepseek, .openrouter, .groq, .openai, .custom:
             rawText = parseOpenAICompatibleText(from: json)
         }
 
@@ -962,7 +962,7 @@ final class AIStreamClient: NSObject, URLSessionDataDelegate {
             }
             return (nil, false)
 
-        case .openrouter, .groq, .openai, .custom:
+        case .deepseek, .openrouter, .groq, .openai, .custom:
             guard let choices = json["choices"] as? [[String: Any]],
                   let delta = choices.first?["delta"] as? [String: Any] else {
                 return (nil, false)

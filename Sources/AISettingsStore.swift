@@ -99,11 +99,16 @@ final class AISettingsStore: ObservableObject {
         didSet { saveBookmarks() }
     }
 
+    @Published var orderedProviders: [AIProvider] {
+        didSet { saveProviderOrder() }
+    }
+
     @Published private var apiKeys: [AIProvider: String] = [:]
     @Published private var modelIDs: [AIProvider: String] = [:]
 
     private enum Keys {
         static let selectedProvider = "ai_provider"
+        static let providerOrder = "ai_provider_order_v1"
         static let customEndpoint = "ai_custom_endpoint"
         static let imageQuality = "ai_image_quality"
         static let captureMode = "ai_capture_mode"
@@ -229,6 +234,18 @@ final class AISettingsStore: ObservableObject {
             self.bookmarks = BookmarkSite.defaultBookmarks
         }
 
+        let rawOrder = defaults.stringArray(forKey: Keys.providerOrder) ?? []
+        var sanitizedOrder: [AIProvider] = []
+        for raw in rawOrder {
+            if let item = AIProvider(rawValue: raw), !sanitizedOrder.contains(item) {
+                sanitizedOrder.append(item)
+            }
+        }
+        for item in AIProvider.allCases where !sanitizedOrder.contains(item) {
+            sanitizedOrder.append(item)
+        }
+        self.orderedProviders = sanitizedOrder
+
         var loadedKeys: [AIProvider: String] = [:]
         var loadedModels: [AIProvider: String] = [:]
         for provider in AIProvider.allCases {
@@ -238,12 +255,39 @@ final class AISettingsStore: ObservableObject {
                 savedModel = provider.defaultModelID
                 defaults.set(savedModel, forKey: Keys.modelID(for: provider))
             }
+            if provider == .deepseek && (savedModel == "deepseek-chat" || savedModel == "deepseek-reasoner") {
+                savedModel = provider.defaultModelID
+                defaults.set(savedModel, forKey: Keys.modelID(for: provider))
+            }
             loadedModels[provider] = savedModel.isEmpty ? provider.defaultModelID : savedModel
         }
         self.apiKeys = loadedKeys
         self.modelIDs = loadedModels
 
         applyIdleTimerSetting()
+    }
+
+    var isDefaultProviderOrder: Bool {
+        orderedProviders == AIProvider.allCases
+    }
+
+    @discardableResult
+    func moveProvider(_ provider: AIProvider, by delta: Int) -> Bool {
+        guard let currentIndex = orderedProviders.firstIndex(of: provider) else { return false }
+        let targetIndex = currentIndex + delta
+        guard targetIndex >= 0 && targetIndex < orderedProviders.count else { return false }
+        var updated = orderedProviders
+        updated.swapAt(currentIndex, targetIndex)
+        orderedProviders = updated
+        return true
+    }
+
+    func resetProviderOrder() {
+        orderedProviders = AIProvider.allCases
+    }
+
+    private func saveProviderOrder() {
+        defaults.set(orderedProviders.map(\.rawValue), forKey: Keys.providerOrder)
     }
 
     func applyIdleTimerSetting() {
@@ -385,8 +429,8 @@ final class AISettingsStore: ObservableObject {
             }
         }
 
-        // 2. Cross-provider fallbacks (Groq, OpenRouter, OpenAI, Claude, Custom)
-        for candidate in AIProvider.allCases where candidate != selectedProvider && isConfigured(provider: candidate) {
+        // 2. Cross-provider fallbacks in user's custom priority order
+        for candidate in orderedProviders where candidate != selectedProvider && isConfigured(provider: candidate) {
             queue.append(requestConfig(for: candidate, detailed: detailed))
         }
         return queue
@@ -413,8 +457,8 @@ final class AISettingsStore: ObservableObject {
             return ("Hydrogen", [hydrogenConfig])
         }
 
-        // 2. Otherwise pick another configured provider (e.g., OpenRouter, Groq, OpenAI, Claude)
-        if let alternate = AIProvider.allCases.first(where: { $0 != entry.provider && isConfigured(provider: $0) }) {
+        // 2. Otherwise pick another configured provider in user's preferred order
+        if let alternate = orderedProviders.first(where: { $0 != entry.provider && isConfigured(provider: $0) }) {
             let altConfig = requestConfig(for: alternate, detailed: false)
             return (alternate.shortButtonTitle, [altConfig])
         }
@@ -438,18 +482,17 @@ final class AISettingsStore: ObservableObject {
         let primary = requestConfig(for: selectedProvider, detailed: false)
         guard isConfigured(provider: selectedProvider) else { return nil }
 
-        // 1. Prefer a second distinct configured provider (preferring Gemini Hydrogen if Gemini isn't primary)
-        if selectedProvider != .gemini && isConfigured(provider: .gemini) {
-            let hydrogen = requestConfig(
-                for: .gemini,
-                detailed: false,
-                modelOverride: "gemini-4-hydrogen",
-                thinkingOverride: .high
-            )
-            return (primary, hydrogen)
-        }
-
-        if let secondProvider = AIProvider.allCases.first(where: { $0 != selectedProvider && isConfigured(provider: $0) }) {
+        // 1. Prefer a second distinct configured provider in user's preferred order
+        if let secondProvider = orderedProviders.first(where: { $0 != selectedProvider && isConfigured(provider: $0) }) {
+            if secondProvider == .gemini {
+                let hydrogen = requestConfig(
+                    for: .gemini,
+                    detailed: false,
+                    modelOverride: "gemini-4-hydrogen",
+                    thinkingOverride: .high
+                )
+                return (primary, hydrogen)
+            }
             let secondary = requestConfig(for: secondProvider, detailed: false)
             return (primary, secondary)
         }
@@ -496,6 +539,8 @@ final class AISettingsStore: ObservableObject {
                 modelLower.contains("carbon") ||
                 modelLower.contains("3.8-flash") ||
                 modelLower.contains("pro")
+        case .deepseek:
+            return modelLower.contains("pro")
         case .openai:
             return !modelLower.contains("nano")
         case .anthropic:
@@ -523,6 +568,9 @@ final class AISettingsStore: ObservableObject {
                 geminiThinkingLevel = .low
                 imageQuality = .fast
             }
+        case .deepseek:
+            setModelID(switchToPrecision ? "deepseek-v4-pro" : "deepseek-flash", for: .deepseek)
+            imageQuality = switchToPrecision ? .balanced : .fast
         case .openai:
             setModelID(switchToPrecision ? "gpt-5-mini" : "gpt-5-nano", for: .openai)
             imageQuality = switchToPrecision ? .balanced : .fast
