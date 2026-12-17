@@ -83,7 +83,7 @@ struct FloatingAIOverlay: View {
         if isImmersiveMode {
             guard entry != nil else { return false }
             if isShowingWhisper {
-                return shouldRenderWhisperText
+                return shouldRenderWhisperText && !whisperHoldToPeek && !whisperSuppressVisual
             }
             return true
         }
@@ -165,7 +165,7 @@ struct FloatingAIOverlay: View {
                         .opacity(min(max(cardOpacity + 0.05, 0.55), 1.0))
                         .offset(liveClampedOffset(in: geo.size))
                         .transition(.scale(scale: 0.90).combined(with: .opacity))
-                } else if let currentEntry = entry, (!isShowingWhisper || shouldRenderWhisperText) {
+                } else if let currentEntry = entry {
                     Group {
                         if isShowingWhisper {
                             whisperAnswerView(entry: currentEntry, in: geo.size)
@@ -180,9 +180,10 @@ struct FloatingAIOverlay: View {
                     .animation(dragScaleAnim, value: isDragging)
                     .opacity(
                         isShowingWhisper
-                            ? 1.0
+                            ? (shouldRenderWhisperText ? 1.0 : 0.0)
                             : (isDragging || isResizing || showFollowUpInput ? max(cardOpacity, 0.94) : cardOpacity)
                     )
+                    .animation(.easeOut(duration: isPeekingWhisper ? 0.06 : 0.04), value: shouldRenderWhisperText)
                     .offset(liveClampedOffset(in: geo.size))
                     .transition(isShowingWhisper ? .opacity : .scale(scale: 0.93).combined(with: .opacity))
                 }
@@ -193,7 +194,6 @@ struct FloatingAIOverlay: View {
             .animation(uiAnim, value: entry?.id)
             .animation(uiAnim, value: isShowingPill)
             .animation(.easeInOut(duration: 0.16), value: isShowingWhisper)
-            .animation(.easeOut(duration: isPeekingWhisper ? 0.08 : 0.05), value: isPeekingWhisper)
             .animation(uiAnim, value: showFollowUpInput)
         }
         .allowsHitTesting(isVisible)
@@ -537,16 +537,16 @@ struct FloatingAIOverlay: View {
     private func whisperAnswerView(entry: AIAnswerEntry, in container: CGSize) -> some View {
         let preview = pillPreviewText(for: entry)
         let maxW = min(max(90, container.width - 36), 216)
-        let textAlpha = entry.isError ? max(0.20, whisperOpacity - 0.08) : whisperOpacity
-        let bgAlpha = min(0.78, whisperOpacity + 0.24)
+        let textAlpha = entry.isError ? max(0.10, whisperOpacity * 0.8) : whisperOpacity
+        let bgAlpha = min(0.28, whisperOpacity * 0.35)
 
         return Text(preview)
-            .font(.system(size: CGFloat(whisperFontSize), weight: .regular))
+            .font(.system(size: CGFloat(whisperFontSize), weight: .light))
             .foregroundColor(Color.primary.opacity(textAlpha))
             .lineLimit(3)
             .multilineTextAlignment(.leading)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
             .frame(maxWidth: maxW, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)

@@ -32,14 +32,14 @@ final class PowerModeMonitor: ObservableObject {
 
     var uiSpring: Animation {
         isLowPowerMode
-            ? .easeOut(duration: 0.18)
-            : .spring(response: 0.28, dampingFraction: 0.84)
+            ? .easeOut(duration: 0.15)
+            : .spring(response: 0.26, dampingFraction: 0.86)
     }
 
     var snappySpring: Animation {
         isLowPowerMode
-            ? .easeOut(duration: 0.14)
-            : .spring(response: 0.22, dampingFraction: 0.80)
+            ? .easeOut(duration: 0.12)
+            : .spring(response: 0.20, dampingFraction: 0.82)
     }
 }
 
@@ -68,7 +68,7 @@ struct AdaptiveGlassBackground: View {
             case .regular:
                 Rectangle().fill(.regularMaterial)
             case .chromeBar:
-                Rectangle().fill(.bar)
+                Rectangle().fill(.regularMaterial)
             }
         }
     }
@@ -77,18 +77,39 @@ struct AdaptiveGlassBackground: View {
         let base: Color
         switch (style, colorScheme) {
         case (.chromeBar, .dark):
-            base = Color(red: 0.11, green: 0.11, blue: 0.13)
+            base = Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.96)
         case (.chromeBar, _):
-            base = Color(red: 0.97, green: 0.97, blue: 0.98)
+            base = Color(red: 0.97, green: 0.98, blue: 0.99).opacity(0.97)
         case (.regular, .dark):
-            base = Color(red: 0.14, green: 0.14, blue: 0.17).opacity(0.94)
+            base = Color(red: 0.13, green: 0.14, blue: 0.18).opacity(0.95)
         case (.regular, _):
-            base = Color(red: 0.98, green: 0.98, blue: 0.99).opacity(0.95)
+            base = Color(red: 0.98, green: 0.98, blue: 0.99).opacity(0.96)
         case (.ultraThin, .dark):
-            base = Color(red: 0.12, green: 0.12, blue: 0.15).opacity(0.92)
+            base = Color(red: 0.11, green: 0.12, blue: 0.16).opacity(0.93)
         case (.ultraThin, _):
-            base = Color(red: 0.98, green: 0.98, blue: 0.99).opacity(0.93)
+            base = Color(red: 0.98, green: 0.99, blue: 1.00).opacity(0.94)
         }
         return base
+    }
+}
+
+/// Top-lit specular glass rim shared across Luma floating chrome and overlays.
+struct LumaGlassRim: View {
+    let cornerRadius: CGFloat
+    var accent: Color? = nil
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let topColor = colorScheme == .dark ? Color.white.opacity(0.24) : Color.white.opacity(0.75)
+        let bottomColor = accent?.opacity(0.32) ?? (colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.08))
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .stroke(
+                LinearGradient(
+                    colors: [topColor, bottomColor],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.75
+            )
     }
 }

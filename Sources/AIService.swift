@@ -470,8 +470,8 @@ enum AIService {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
         if provider == .openrouter {
-            request.setValue("https://weblite.local", forHTTPHeaderField: "HTTP-Referer")
-            request.setValue("WebLite", forHTTPHeaderField: "X-Title")
+            request.setValue("https://luma-browser.local", forHTTPHeaderField: "HTTP-Referer")
+            request.setValue("Luma", forHTTPHeaderField: "X-Title")
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request

@@ -314,8 +314,8 @@ final class AISettingsStore: ObservableObject {
 
         let savedWhisperOpacity = defaults.object(forKey: Keys.whisperOpacity) != nil
             ? defaults.double(forKey: Keys.whisperOpacity)
-            : 0.42
-        self.whisperOpacity = min(max(savedWhisperOpacity, 0.20), 0.65)
+            : 0.25
+        self.whisperOpacity = min(max(savedWhisperOpacity, 0.10), 0.55)
 
         let savedWhisperFont = defaults.object(forKey: Keys.whisperFontSize) != nil
             ? defaults.double(forKey: Keys.whisperFontSize)
@@ -738,7 +738,7 @@ final class AISettingsStore: ObservableObject {
         whisperHapticCodeEnabled = true
         whisperHoldToPeek = false
         whisperAutoFadeSeconds = 3
-        whisperOpacity = min(whisperOpacity, 0.35)
+        whisperOpacity = min(whisperOpacity, 0.20)
         whisperFontSize = min(whisperFontSize, 10.0)
     }
 
@@ -750,7 +750,7 @@ final class AISettingsStore: ObservableObject {
         autoSolveOnQuestionChange = false
         whisperAudioEnabled = false
         whisperAutoFadeSeconds = 5
-        whisperOpacity = 0.42
+        whisperOpacity = 0.25
         whisperFontSize = 10.5
     }
 

@@ -134,7 +134,7 @@ struct SettingsSheetView: View {
     private var workModeSection: some View {
         Section(
             header: Text("Режим роботи"),
-            footer: Text("Перемикати режими можна також прямо на екрані: кнопка ⤢ зверху, тап 2 пальцями або утримання полоски знизу.")
+            footer: Text("У режимі «На уроці» верхня й нижня панелі лишаються як у звичайного браузера, але без жодної кнопки ШІ. Кнопка ⤢ або тап 2 пальцями додатково ховають самі панелі.")
         ) {
             Picker("Режим роботи", selection: $aiSettings.workMode) {
                 ForEach(AppWorkMode.allCases) { mode in
@@ -1190,7 +1190,7 @@ struct SettingsSheetView: View {
                         .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                         .foregroundColor(.secondary)
                 }
-                Slider(value: $aiSettings.whisperOpacity, in: 0.20...0.65, step: 0.05)
+                Slider(value: $aiSettings.whisperOpacity, in: 0.10...0.55, step: 0.05)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -1211,13 +1211,13 @@ struct SettingsSheetView: View {
                     .foregroundColor(.secondary)
                 Spacer()
                 Text("Б — 42")
-                    .font(.system(size: CGFloat(aiSettings.whisperFontSize), weight: .regular))
+                    .font(.system(size: CGFloat(aiSettings.whisperFontSize), weight: .light))
                     .foregroundColor(Color.primary.opacity(aiSettings.whisperOpacity))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color(uiColor: .systemBackground).opacity(min(0.78, aiSettings.whisperOpacity + 0.24)))
+                            .fill(Color(uiColor: .systemBackground).opacity(min(0.28, aiSettings.whisperOpacity * 0.35)))
                     )
             }
             .padding(.vertical, 2)
@@ -1316,8 +1316,8 @@ struct SettingsSheetView: View {
                 Text("Версія додатка")
                     .foregroundColor(.secondary)
                 Spacer()
-                let appName = Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String ?? "WebLite"
-                let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.9.0"
+                let appName = Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String ?? "Luma"
+                let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0.0"
                 Text("\(appName) \(appVersion)")
                     .foregroundColor(.secondary)
             }

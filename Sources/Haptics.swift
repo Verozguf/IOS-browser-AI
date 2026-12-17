@@ -129,6 +129,6 @@ struct PressableScaleButtonStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? pressedScale : 1.0)
             .opacity(configuration.isPressed ? pressedOpacity : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
+            .animation(.spring(response: 0.18, dampingFraction: 0.76), value: configuration.isPressed)
     }
 }
