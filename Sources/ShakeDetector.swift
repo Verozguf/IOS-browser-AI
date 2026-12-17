@@ -14,36 +14,62 @@ extension UIWindow {
     }
 }
 
-/// Attaches a silent, non-blocking 3-finger tap gesture recognizer to the active UIWindow
-/// so Stealth Mode can be toggled anywhere on screen without shaking the phone.
-struct ThreeFingerTapWindowInstaller: UIViewRepresentable {
-    let isEnabled: Bool
-    let onTrigger: () -> Void
+/// Attaches silent, non-blocking 2-finger (Immersive fullscreen chrome toggle)
+/// and 3-finger (Stealth Mode toggle) tap recognizers to the active UIWindow.
+struct MultiFingerTapWindowInstaller: UIViewRepresentable {
+    let isTwoFingerEnabled: Bool
+    let isThreeFingerEnabled: Bool
+    let onTwoFingerTap: () -> Void
+    let onThreeFingerTap: () -> Void
 
-    func makeUIView(context: Context) -> StealthTapHostView {
-        let view = StealthTapHostView()
-        view.isTapEnabled = isEnabled
-        view.onTrigger = onTrigger
+    func makeUIView(context: Context) -> MultiFingerTapHostView {
+        let view = MultiFingerTapHostView()
+        view.isTwoFingerEnabled = isTwoFingerEnabled
+        view.isThreeFingerEnabled = isThreeFingerEnabled
+        view.onTwoFingerTap = onTwoFingerTap
+        view.onThreeFingerTap = onThreeFingerTap
         return view
     }
 
-    func updateUIView(_ uiView: StealthTapHostView, context: Context) {
-        uiView.isTapEnabled = isEnabled
-        uiView.onTrigger = onTrigger
+    func updateUIView(_ uiView: MultiFingerTapHostView, context: Context) {
+        uiView.isTwoFingerEnabled = isTwoFingerEnabled
+        uiView.isThreeFingerEnabled = isThreeFingerEnabled
+        uiView.onTwoFingerTap = onTwoFingerTap
+        uiView.onThreeFingerTap = onThreeFingerTap
     }
 
-    final class StealthTapHostView: UIView, UIGestureRecognizerDelegate {
-        var onTrigger: (() -> Void)?
-        var isTapEnabled: Bool = true {
+    final class MultiFingerTapHostView: UIView, UIGestureRecognizerDelegate {
+        var onTwoFingerTap: (() -> Void)?
+        var onThreeFingerTap: (() -> Void)?
+
+        var isTwoFingerEnabled: Bool = true {
             didSet {
-                tapRecognizer.isEnabled = isTapEnabled
+                twoFingerRecognizer.isEnabled = isTwoFingerEnabled
+            }
+        }
+
+        var isThreeFingerEnabled: Bool = true {
+            didSet {
+                threeFingerRecognizer.isEnabled = isThreeFingerEnabled
             }
         }
 
         private weak var attachedWindow: UIWindow?
-        private lazy var tapRecognizer: UITapGestureRecognizer = {
+
+        private lazy var threeFingerRecognizer: UITapGestureRecognizer = {
             let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleThreeFingerTap(_:)))
             recognizer.numberOfTouchesRequired = 3
+            recognizer.numberOfTapsRequired = 1
+            recognizer.cancelsTouchesInView = false
+            recognizer.delaysTouchesBegan = false
+            recognizer.delaysTouchesEnded = false
+            recognizer.delegate = self
+            return recognizer
+        }()
+
+        private lazy var twoFingerRecognizer: UITapGestureRecognizer = {
+            let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerTap(_:)))
+            recognizer.numberOfTouchesRequired = 2
             recognizer.numberOfTapsRequired = 1
             recognizer.cancelsTouchesInView = false
             recognizer.delaysTouchesBegan = false
@@ -57,6 +83,8 @@ struct ThreeFingerTapWindowInstaller: UIViewRepresentable {
             isUserInteractionEnabled = false
             backgroundColor = .clear
             isHidden = true
+            // Ensure a 3-finger Stealth tap never accidentally also triggers a 2-finger Immersive tap.
+            twoFingerRecognizer.require(toFail: threeFingerRecognizer)
         }
 
         required init?(coder: NSCoder) {
@@ -75,8 +103,10 @@ struct ThreeFingerTapWindowInstaller: UIViewRepresentable {
             guard window !== attachedWindow else { return }
             detachFromWindow()
             if let window = window {
-                tapRecognizer.isEnabled = isTapEnabled
-                window.addGestureRecognizer(tapRecognizer)
+                threeFingerRecognizer.isEnabled = isThreeFingerEnabled
+                twoFingerRecognizer.isEnabled = isTwoFingerEnabled
+                window.addGestureRecognizer(threeFingerRecognizer)
+                window.addGestureRecognizer(twoFingerRecognizer)
                 attachedWindow = window
             }
         }
@@ -86,20 +116,30 @@ struct ThreeFingerTapWindowInstaller: UIViewRepresentable {
         }
 
         private func detachFromWindow() {
-            attachedWindow?.removeGestureRecognizer(tapRecognizer)
+            attachedWindow?.removeGestureRecognizer(threeFingerRecognizer)
+            attachedWindow?.removeGestureRecognizer(twoFingerRecognizer)
             attachedWindow = nil
         }
 
+        @objc private func handleTwoFingerTap(_ gesture: UITapGestureRecognizer) {
+            guard isTwoFingerEnabled, gesture.state == .ended else { return }
+            onTwoFingerTap?()
+        }
+
         @objc private func handleThreeFingerTap(_ gesture: UITapGestureRecognizer) {
-            guard isTapEnabled, gesture.state == .ended else { return }
-            onTrigger?()
+            guard isThreeFingerEnabled, gesture.state == .ended else { return }
+            onThreeFingerTap?()
         }
 
         func gestureRecognizer(
             _ gestureRecognizer: UIGestureRecognizer,
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
-            true
+            if (gestureRecognizer === twoFingerRecognizer && otherGestureRecognizer === threeFingerRecognizer) ||
+                (gestureRecognizer === threeFingerRecognizer && otherGestureRecognizer === twoFingerRecognizer) {
+                return false
+            }
+            return true
         }
     }
 }

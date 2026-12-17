@@ -887,6 +887,16 @@ struct SettingsSheetView: View {
                 }
             }
 
+            Toggle(isOn: $aiSettings.immersiveTwoFingerTapEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Повний екран: тап 2 пальцями", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Ховає і верхнє, і нижнє меню (візуально як повний екран без входу в системний Fullscreen сайту).")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
             Toggle(isOn: $aiSettings.stealthThreeFingerTapEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
                     Label("Стелс: тап трьома пальцями", systemImage: "hand.tap.fill")
@@ -917,11 +927,21 @@ struct SettingsSheetView: View {
                 }
             }
 
+            Toggle(isOn: $aiSettings.stealthHideAllChrome) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("У стелсі ховати всі панелі", systemImage: "rectangle.expand.vertical")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Разом зі стелсом прибирає і верхню, і нижню панелі — лишається лише чиста сторінка тесту.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
             VStack(alignment: .leading, spacing: 4) {
-                Text("Непомітні жести одним пальцем (завжди активні):")
+                Text("Непомітні жести (завжди активні):")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.primary)
-                Text("• Свайп вниз по кнопці ШІ — миттєво сховати\n• Свайп вгору або утримання плашки внизу — повернути\n• Утримання кнопки «↻» (Оновити) — сховати / повернути")
+                Text("• Кнопка ⤢ зверху або тап 2 пальцями — сховати / повернути все меню\n• У повному екрані: тап по тонкій лінії знизу — повернути меню, утримання — тихий запит ШІ\n• Свайп вниз по кнопці ШІ або утримання «↻» — Стелс-режим")
                     .font(.system(size: 11.5))
                     .foregroundColor(.secondary)
             }

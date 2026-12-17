@@ -23,6 +23,9 @@ struct ContentView: View {
     @State private var activeSheet: ActiveSheet?
     @State private var showCameraPicker = false
     @State private var isTopBarCollapsed = false
+    @State private var isImmersiveMode = false
+    @State private var immersiveEnteredByStealth = false
+    @State private var lastImmersiveToggleAt: TimeInterval = 0
     @State private var isTabStripExpanded = false
     @State private var isEditingURL = false
     @State private var urlInput = ""
@@ -48,7 +51,7 @@ struct ContentView: View {
         let verifyTarget = aiSettings.verificationTarget(for: viewModel.currentEntry)
 
         VStack(spacing: 0) {
-            if !isTopBarCollapsed {
+            if !isTopBarCollapsed && !isImmersiveMode {
                 TopBrowserBar(
                     viewModel: viewModel,
                     bookmarks: aiSettings.bookmarks,
@@ -64,6 +67,9 @@ struct ContentView: View {
                     },
                     onOpenFindInPage: {
                         openFindInPage()
+                    },
+                    onEnterImmersive: {
+                        enterImmersiveMode(showHint: true)
                     },
                     onCollapse: {
                         withAnimation(powerMonitor.uiSpring) {
@@ -102,6 +108,7 @@ struct ContentView: View {
                         .zIndex(isActive ? 1 : 0)
                     }
                 }
+                .ignoresSafeArea(.container, edges: isImmersiveMode ? .bottom : [])
                 .animation(.easeOut(duration: lowPower ? 0.10 : 0.15), value: viewModel.activeTabID)
 
                 FloatingAIOverlay(
@@ -274,10 +281,29 @@ struct ContentView: View {
                         x: 0,
                         y: lowPower ? 2 : 4
                     )
-                    .padding(.bottom, 12)
+                    .padding(.bottom, isImmersiveMode ? 32 : 12)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .allowsHitTesting(false)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
+                if isImmersiveMode {
+                    ImmersiveEdgeHandle(
+                        isStealthActive: isStealthActive,
+                        allowStealthLongPressExit: immersiveEnteredByStealth,
+                        isLowPowerMode: lowPower,
+                        onShowMenus: {
+                            exitImmersiveMode()
+                        },
+                        onSilentAI: {
+                            triggerAIAnalysis()
+                        },
+                        onExitStealth: {
+                            exitStealthMode()
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .transition(.opacity)
                 }
             }
             .animation(powerMonitor.uiSpring, value: viewModel.clipboardSuggestion)
@@ -294,90 +320,111 @@ struct ContentView: View {
                 .ignoresSafeArea()
             }
 
-            BottomActionBar(
-                viewModel: viewModel,
-                aiSettings: aiSettings,
-                isTopBarCollapsed: isTopBarCollapsed,
-                isStealthActive: isStealthActive,
-                isNotesVisible: showNotes,
-                isLowPowerMode: lowPower,
-                onExpandTopBar: {
-                    withAnimation(powerMonitor.uiSpring) {
-                        isTopBarCollapsed = false
-                    }
-                },
-                onAnalyze: { triggerAIAnalysis() },
-                onConsensus: { triggerConsensus() },
-                onShowModeToast: { icon, message, useAccentTint in
-                    showModeToast(icon: icon, message: message, useAccentTint: useAccentTint)
-                },
-                onStartCrop: {
-                    Haptics.light()
-                    isEditingURL = false
-                    showQuickAsk = false
-                    closeFindInPage()
-                    viewModel.dismissAnswer()
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        isCroppingRegion = true
-                    }
-                },
-                onOpenQuickAsk: {
-                    Haptics.light()
-                    isEditingURL = false
-                    isCroppingRegion = false
-                    closeFindInPage()
-                    withAnimation(powerMonitor.snappySpring) {
-                        showQuickAsk = true
-                    }
-                },
-                onOpenCamera: {
-                    Haptics.light()
-                    isEditingURL = false
-                    isCroppingRegion = false
-                    showCameraPicker = true
-                },
-                onOpenPhotoLibrary: {
-                    Haptics.light()
-                    isEditingURL = false
-                    isCroppingRegion = false
-                    activeSheet = .photoLibrary
-                },
-                onToggleNotes: {
-                    Haptics.light()
-                    withAnimation(powerMonitor.uiSpring) {
-                        showNotes.toggle()
-                    }
-                },
-                onOpenFindInPage: {
-                    openFindInPage()
-                },
-                onShowLastAnswer: {
-                    if !viewModel.answerHistory.isEmpty {
+            if !isImmersiveMode {
+                BottomActionBar(
+                    viewModel: viewModel,
+                    aiSettings: aiSettings,
+                    isTopBarCollapsed: isTopBarCollapsed,
+                    isStealthActive: isStealthActive,
+                    isNotesVisible: showNotes,
+                    isLowPowerMode: lowPower,
+                    onExpandTopBar: {
+                        withAnimation(powerMonitor.uiSpring) {
+                            isTopBarCollapsed = false
+                        }
+                    },
+                    onToggleImmersive: {
+                        toggleImmersiveMode(debounce: 0.25, showHint: true)
+                    },
+                    onAnalyze: { triggerAIAnalysis() },
+                    onConsensus: { triggerConsensus() },
+                    onShowModeToast: { icon, message, useAccentTint in
+                        showModeToast(icon: icon, message: message, useAccentTint: useAccentTint)
+                    },
+                    onStartCrop: {
                         Haptics.light()
-                        viewModel.showAnswerHistory()
+                        isEditingURL = false
+                        showQuickAsk = false
+                        closeFindInPage()
+                        viewModel.dismissAnswer()
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isCroppingRegion = true
+                        }
+                    },
+                    onOpenQuickAsk: {
+                        Haptics.light()
+                        isEditingURL = false
+                        isCroppingRegion = false
+                        closeFindInPage()
+                        withAnimation(powerMonitor.snappySpring) {
+                            showQuickAsk = true
+                        }
+                    },
+                    onOpenCamera: {
+                        Haptics.light()
+                        isEditingURL = false
+                        isCroppingRegion = false
+                        showCameraPicker = true
+                    },
+                    onOpenPhotoLibrary: {
+                        Haptics.light()
+                        isEditingURL = false
+                        isCroppingRegion = false
+                        activeSheet = .photoLibrary
+                    },
+                    onToggleNotes: {
+                        Haptics.light()
+                        withAnimation(powerMonitor.uiSpring) {
+                            showNotes.toggle()
+                        }
+                    },
+                    onOpenFindInPage: {
+                        openFindInPage()
+                    },
+                    onShowLastAnswer: {
+                        if !viewModel.answerHistory.isEmpty {
+                            Haptics.light()
+                            viewModel.showAnswerHistory()
+                        }
+                    },
+                    onEnterStealth: {
+                        enterStealthMode()
+                    },
+                    onExitStealth: {
+                        exitStealthMode()
+                    },
+                    onToggleStealth: {
+                        toggleStealthMode(debounce: 0.25)
+                    },
+                    onOpenSettings: {
+                        Haptics.light()
+                        activeSheet = .settings
                     }
-                },
-                onEnterStealth: {
-                    enterStealthMode()
-                },
-                onExitStealth: {
-                    exitStealthMode()
-                },
-                onToggleStealth: {
-                    toggleStealthMode(debounce: 0.25)
-                },
-                onOpenSettings: {
-                    Haptics.light()
-                    activeSheet = .settings
-                }
-            )
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .animation(powerMonitor.uiSpring, value: isImmersiveMode)
+        .animation(powerMonitor.uiSpring, value: isTopBarCollapsed)
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .background(
-            ThreeFingerTapWindowInstaller(
-                isEnabled: aiSettings.stealthThreeFingerTapEnabled,
-                onTrigger: {
+            MultiFingerTapWindowInstaller(
+                isTwoFingerEnabled: aiSettings.immersiveTwoFingerTapEnabled,
+                isThreeFingerEnabled: aiSettings.stealthThreeFingerTapEnabled,
+                onTwoFingerTap: {
+                    guard activeSheet == nil,
+                          !showCameraPicker,
+                          !isEditingURL,
+                          !showQuickAsk,
+                          !showFindInPage,
+                          !isCroppingRegion,
+                          !(isStealthActive && immersiveEnteredByStealth) else {
+                        return
+                    }
+                    toggleImmersiveMode(debounce: 0.35, showHint: false)
+                },
+                onThreeFingerTap: {
                     toggleStealthMode(debounce: 0.35)
                 }
             )
@@ -446,6 +493,51 @@ struct ContentView: View {
         toggleStealthMode(debounce: 0.65)
     }
 
+    private func toggleImmersiveMode(debounce: TimeInterval, showHint: Bool) {
+        let now = Date().timeIntervalSince1970
+        guard now - lastImmersiveToggleAt > debounce else { return }
+        lastImmersiveToggleAt = now
+
+        if isImmersiveMode {
+            exitImmersiveMode()
+        } else {
+            enterImmersiveMode(showHint: showHint)
+        }
+    }
+
+    private func enterImmersiveMode(showHint: Bool) {
+        lastImmersiveToggleAt = Date().timeIntervalSince1970
+        immersiveEnteredByStealth = false
+        isEditingURL = false
+        isTabStripExpanded = false
+        showQuickAsk = false
+        isCroppingRegion = false
+        closeFindInPage()
+        viewModel.dismissClipboardSuggestion()
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        withAnimation(powerMonitor.uiSpring) {
+            isImmersiveMode = true
+        }
+        Haptics.light()
+        if showHint && !isStealthActive {
+            showModeToast(
+                icon: "arrow.up.left.and.arrow.down.right",
+                message: "Повний екран · лінія знизу або 2 пальці",
+                useAccentTint: true
+            )
+        }
+    }
+
+    private func exitImmersiveMode() {
+        lastImmersiveToggleAt = Date().timeIntervalSince1970
+        immersiveEnteredByStealth = false
+        withAnimation(powerMonitor.uiSpring) {
+            isImmersiveMode = false
+            isTopBarCollapsed = false
+        }
+        Haptics.selection()
+    }
+
     private func toggleStealthMode(debounce: TimeInterval) {
         let now = Date().timeIntervalSince1970
         guard now - lastStealthToggleAt > debounce else { return }
@@ -460,6 +552,8 @@ struct ContentView: View {
 
     private func enterStealthMode() {
         lastStealthToggleAt = Date().timeIntervalSince1970
+        isEditingURL = false
+        isTabStripExpanded = false
         isCroppingRegion = false
         showQuickAsk = false
         modeToast = nil
@@ -467,8 +561,13 @@ struct ContentView: View {
         showCameraPicker = false
         viewModel.dismissClipboardSuggestion()
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        withAnimation(.easeInOut(duration: 0.15)) {
+        let shouldHideChrome = aiSettings.stealthHideAllChrome && !isImmersiveMode
+        withAnimation(.easeInOut(duration: 0.16)) {
             isStealthActive = true
+            if shouldHideChrome {
+                isImmersiveMode = true
+                immersiveEnteredByStealth = true
+            }
         }
         Haptics.light()
     }
@@ -479,7 +578,7 @@ struct ContentView: View {
         withAnimation(powerMonitor.snappySpring) {
             modeToast = ModeToast(icon: icon, text: message, useAccentTint: useAccentTint)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.35) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.55) {
             guard modeToastToken == token else { return }
             withAnimation(.easeOut(duration: 0.2)) {
                 modeToast = nil
@@ -491,6 +590,10 @@ struct ContentView: View {
         lastStealthToggleAt = Date().timeIntervalSince1970
         withAnimation(powerMonitor.uiSpring) {
             isStealthActive = false
+            if immersiveEnteredByStealth {
+                isImmersiveMode = false
+                immersiveEnteredByStealth = false
+            }
         }
         Haptics.selection()
     }
@@ -646,6 +749,64 @@ private struct ClipboardSuggestionBanner: View {
     }
 }
 
+// MARK: - Subtle Immersive Bottom Handle
+
+private struct ImmersiveEdgeHandle: View {
+    let isStealthActive: Bool
+    let allowStealthLongPressExit: Bool
+    let isLowPowerMode: Bool
+    let onShowMenus: () -> Void
+    let onSilentAI: () -> Void
+    let onExitStealth: () -> Void
+
+    @State private var isPressed = false
+
+    var body: some View {
+        if isStealthActive {
+            if allowStealthLongPressExit {
+                // Completely invisible safety escape when Stealth hides both bars
+                Color.clear
+                    .frame(width: 110, height: 30)
+                    .contentShape(Rectangle())
+                    .onLongPressGesture(minimumDuration: 0.55) {
+                        onExitStealth()
+                    }
+                    .padding(.bottom, 2)
+            }
+        } else {
+            ZStack {
+                Capsule()
+                    .fill(Color.primary.opacity(isPressed ? 0.45 : 0.24))
+                    .frame(width: isPressed ? 48 : 38, height: 4.5)
+                    .overlay(
+                        Capsule()
+                            .stroke(Color(uiColor: .systemBackground).opacity(0.45), lineWidth: 0.6)
+                    )
+                    .animation(
+                        isLowPowerMode ? .easeOut(duration: 0.12) : .spring(response: 0.22, dampingFraction: 0.78),
+                        value: isPressed
+                    )
+            }
+            .frame(width: 92, height: 28)
+            .contentShape(Rectangle())
+            .onLongPressGesture(
+                minimumDuration: 0.38,
+                pressing: { pressing in
+                    isPressed = pressing
+                },
+                perform: {
+                    onSilentAI()
+                }
+            )
+            .onTapGesture {
+                onShowMenus()
+            }
+            .padding(.bottom, 3)
+            .accessibilityLabel("Показати меню (утримання — тихий запит ШІ)")
+        }
+    }
+}
+
 // MARK: - Top Browser Bar
 
 private struct TopBrowserBar: View {
@@ -659,6 +820,7 @@ private struct TopBrowserBar: View {
     @Binding var urlInput: String
     let onToggleDesktopMode: () -> Void
     let onOpenFindInPage: () -> Void
+    let onEnterImmersive: () -> Void
     let onCollapse: () -> Void
 
     @FocusState private var isAddressFieldFocused: Bool
@@ -687,18 +849,28 @@ private struct TopBrowserBar: View {
                         .transition(.scale(scale: 0.85).combined(with: .opacity))
 
                     Button(action: {
-                        Haptics.light()
-                        onCollapse()
+                        onEnterImmersive()
                     }) {
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 13, weight: .semibold))
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 12.5, weight: .semibold))
                             .foregroundColor(.secondary)
                             .frame(width: 34, height: 34)
                             .background(Color(uiColor: .secondarySystemFill))
                             .clipShape(Circle())
                     }
                     .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.88))
-                    .accessibilityLabel("Згорнути верхню панель")
+                    .contextMenu {
+                        Button(action: onEnterImmersive) {
+                            Label("Повний екран (сховати всі панелі)", systemImage: "arrow.up.left.and.arrow.down.right")
+                        }
+                        Button(action: {
+                            Haptics.light()
+                            onCollapse()
+                        }) {
+                            Label("Сховати лише верхню панель", systemImage: "chevron.up")
+                        }
+                    }
+                    .accessibilityLabel("Повний екран без меню")
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
             }
@@ -1168,6 +1340,7 @@ private struct BottomActionBar: View {
     let isNotesVisible: Bool
     let isLowPowerMode: Bool
     let onExpandTopBar: () -> Void
+    let onToggleImmersive: () -> Void
     let onAnalyze: () -> Void
     let onConsensus: () -> Void
     let onShowModeToast: (String, String, Bool) -> Void
@@ -1798,6 +1971,10 @@ private struct BottomActionBar: View {
 
             Button(action: onOpenFindInPage) {
                 Label("Знайти на сторінці", systemImage: "magnifyingglass")
+            }
+
+            Button(action: onToggleImmersive) {
+                Label("Повний екран (сховати меню)", systemImage: "arrow.up.left.and.arrow.down.right")
             }
 
             Button(action: onToggleStealth) {

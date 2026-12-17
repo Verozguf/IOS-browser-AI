@@ -91,6 +91,14 @@ final class AISettingsStore: ObservableObject {
         didSet { defaults.set(stealthHideAIButton, forKey: Keys.stealthHideAIButton) }
     }
 
+    @Published var stealthHideAllChrome: Bool {
+        didSet { defaults.set(stealthHideAllChrome, forKey: Keys.stealthHideAllChrome) }
+    }
+
+    @Published var immersiveTwoFingerTapEnabled: Bool {
+        didSet { defaults.set(immersiveTwoFingerTapEnabled, forKey: Keys.immersiveTwoFingerTapEnabled) }
+    }
+
     @Published var pageZoomPercent: Int {
         didSet { defaults.set(pageZoomPercent, forKey: Keys.pageZoomPercent) }
     }
@@ -129,6 +137,8 @@ final class AISettingsStore: ObservableObject {
         static let stealthShakeEnabled = "app_stealth_shake"
         static let stealthThreeFingerTapEnabled = "app_stealth_three_finger_tap"
         static let stealthHideAIButton = "app_stealth_hide_ai_button"
+        static let stealthHideAllChrome = "app_stealth_hide_all_chrome"
+        static let immersiveTwoFingerTapEnabled = "app_immersive_two_finger_tap"
         static let pageZoomPercent = "browser_page_zoom"
         static let bookmarks = "browser_bookmarks_v1"
 
@@ -219,6 +229,12 @@ final class AISettingsStore: ObservableObject {
 
         self.stealthHideAIButton = defaults.object(forKey: Keys.stealthHideAIButton) != nil
             ? defaults.bool(forKey: Keys.stealthHideAIButton)
+            : true
+
+        self.stealthHideAllChrome = defaults.bool(forKey: Keys.stealthHideAllChrome)
+
+        self.immersiveTwoFingerTapEnabled = defaults.object(forKey: Keys.immersiveTwoFingerTapEnabled) != nil
+            ? defaults.bool(forKey: Keys.immersiveTwoFingerTapEnabled)
             : true
 
         let savedZoom = defaults.object(forKey: Keys.pageZoomPercent) != nil
