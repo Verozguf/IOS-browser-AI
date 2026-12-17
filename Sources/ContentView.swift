@@ -1815,7 +1815,7 @@ private struct BottomActionBar: View {
         )
         .padding(.horizontal, 10)
         .padding(.top, 4)
-        .padding(.bottom, 12)
+        .padding(.bottom, 4)
         .background(
             Color(uiColor: .systemBackground)
                 .opacity(isLowPowerMode ? 1.0 : 0.92)
