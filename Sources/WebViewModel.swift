@@ -99,6 +99,7 @@ final class WebViewModel: ObservableObject {
     @Published var answerHistory: [AIAnswerEntry] = []
     @Published var currentHistoryIndex: Int = 0
     @Published var errorEntry: AIAnswerEntry?
+    @Published var streamingEntry: AIAnswerEntry?
     @Published private(set) var chatMemoryTurns: [AIChatTurn] = []
 
     private let maxHistoryCount = 15
@@ -252,6 +253,9 @@ final class WebViewModel: ObservableObject {
     }
 
     var currentEntry: AIAnswerEntry? {
+        if let streamingEntry = streamingEntry {
+            return streamingEntry
+        }
         guard isOverlayVisible else { return nil }
         if let errorEntry = errorEntry {
             return errorEntry
@@ -473,6 +477,7 @@ final class WebViewModel: ObservableObject {
         currentTask = nil
         secondaryTask?.cancel()
         secondaryTask = nil
+        streamingEntry = nil
     }
 
     func cancelAIRequest() {
@@ -484,6 +489,7 @@ final class WebViewModel: ObservableObject {
     func dismissAnswer() {
         isOverlayVisible = false
         errorEntry = nil
+        streamingEntry = nil
     }
 
     func analyzeScreen(configs: [AIRequestConfig], followUp: AIFollowUpContext? = nil) {
@@ -1504,7 +1510,10 @@ final class WebViewModel: ObservableObject {
 
         let config = configs[index]
         let isFallbackAttempt = index > 0
+        let badge = isFallbackAttempt ? "\(config.badgeText) (резерв)" : config.badgeText
+        let streamEntryID = UUID()
 
+        streamingEntry = nil
         loadingProvider = config.provider
         loadingModelBadge = config.badgeText
         if isFallbackAttempt {
@@ -1519,6 +1528,7 @@ final class WebViewModel: ObservableObject {
                 followUp: followUp,
                 directQuestion: payload.directQuestion,
                 chatHistory: chatHistory,
+                stream: true,
                 config: config
             )
         } catch {
@@ -1539,82 +1549,99 @@ final class WebViewModel: ObservableObject {
             return
         }
 
-        let task = AIService.session.dataTask(with: request) { [weak self] data, response, error in
-            DispatchQueue.main.async {
+        let task = AIStreamClient.shared.start(
+            request: request,
+            provider: config.provider,
+            onThinking: { [weak self] in
+                guard let self = self,
+                      self.activeRequestID == requestID,
+                      self.streamingEntry == nil else {
+                    return
+                }
+                self.loadingStatusText = "Думає..."
+            },
+            onDelta: { [weak self] partialText in
+                guard let self = self, self.activeRequestID == requestID else { return }
+                self.streamingEntry = AIAnswerEntry(
+                    id: streamEntryID,
+                    text: partialText,
+                    isError: false,
+                    modelBadge: badge,
+                    modelID: config.modelID,
+                    provider: config.provider,
+                    thinkingLevel: config.thinkingLevel,
+                    isDetailed: config.detailedOverride,
+                    usedFallback: isFallbackAttempt
+                )
+            },
+            onComplete: { [weak self] result in
                 guard let self = self, self.activeRequestID == requestID else { return }
                 self.currentTask = nil
 
-                if let nsError = error as NSError?, nsError.code == NSURLErrorCancelled {
+                switch result {
+                case .success(let answerText):
+                    self.streamingEntry = nil
                     self.isLoadingAI = false
-                    return
-                }
-
-                let attemptError: String?
-                if let error = error {
-                    attemptError = AIServiceError.network(error).localizedDescription
-                } else if let data = data {
-                    do {
-                        let answerText = try AIService.parseResponse(
-                            data: data,
-                            httpResponse: response as? HTTPURLResponse,
-                            provider: config.provider
-                        )
-                        self.isLoadingAI = false
-                        let badge = isFallbackAttempt ? "\(config.badgeText) (резерв)" : config.badgeText
-                        let entry = AIAnswerEntry(
-                            text: answerText,
-                            isError: false,
-                            modelBadge: badge,
-                            modelID: config.modelID,
-                            provider: config.provider,
-                            thinkingLevel: config.thinkingLevel,
-                            isDetailed: config.detailedOverride,
-                            usedFallback: isFallbackAttempt
-                        )
-                        self.appendEntry(entry, payload: payload)
-                        if recordToMemory {
-                            self.recordChatTurn(
-                                entryID: entry.id,
-                                payload: payload,
-                                followUp: followUp,
-                                answerText: answerText
-                            )
-                        }
-                        Haptics.success()
-                        return
-                    } catch {
-                        attemptError = error.localizedDescription
-                    }
-                } else {
-                    attemptError = AIServiceError.invalidResponse.localizedDescription
-                }
-
-                if index + 1 < configs.count {
-                    self.executeQueue(
-                        payload: payload,
-                        followUp: followUp,
-                        chatHistory: chatHistory,
-                        recordToMemory: recordToMemory,
-                        configs: configs,
-                        index: index + 1,
-                        requestID: requestID,
-                        firstErrorMessage: firstErrorMessage ?? attemptError
+                    let entry = AIAnswerEntry(
+                        id: streamEntryID,
+                        text: answerText,
+                        isError: false,
+                        modelBadge: badge,
+                        modelID: config.modelID,
+                        provider: config.provider,
+                        thinkingLevel: config.thinkingLevel,
+                        isDetailed: config.detailedOverride,
+                        usedFallback: isFallbackAttempt
                     )
-                } else {
-                    let baseMessage = firstErrorMessage ?? attemptError ?? AIServiceError.emptyAnswer.localizedDescription
-                    let finalMessage = configs.count > 1
-                        ? "\(baseMessage)\n(Резервні провайдери також не відповіли)"
-                        : baseMessage
-                    self.presentError(finalMessage, config: configs[0])
+                    self.appendEntry(entry, payload: payload)
+                    if recordToMemory {
+                        self.recordChatTurn(
+                            entryID: entry.id,
+                            payload: payload,
+                            followUp: followUp,
+                            answerText: answerText
+                        )
+                    }
+                    Haptics.success()
+
+                case .failure(let error):
+                    let nsError = error as NSError
+                    if nsError.code == NSURLErrorCancelled {
+                        self.streamingEntry = nil
+                        self.isLoadingAI = false
+                        return
+                    }
+
+                    self.streamingEntry = nil
+                    let attemptError = error.localizedDescription
+
+                    if index + 1 < configs.count {
+                        self.executeQueue(
+                            payload: payload,
+                            followUp: followUp,
+                            chatHistory: chatHistory,
+                            recordToMemory: recordToMemory,
+                            configs: configs,
+                            index: index + 1,
+                            requestID: requestID,
+                            firstErrorMessage: firstErrorMessage ?? attemptError
+                        )
+                    } else {
+                        let baseMessage = firstErrorMessage ?? attemptError
+                        let finalMessage = configs.count > 1
+                            ? "\(baseMessage)\n(Резервні провайдери також не відповіли)"
+                            : baseMessage
+                        self.presentError(finalMessage, config: configs[0])
+                    }
                 }
             }
-        }
+        )
 
         currentTask = task
-        task.resume()
     }
 
     private func presentError(_ message: String, config: AIRequestConfig) {
+        streamingEntry = nil
         isLoadingAI = false
         errorEntry = AIAnswerEntry(
             text: message,
@@ -1629,6 +1656,7 @@ final class WebViewModel: ObservableObject {
     }
 
     private func appendEntry(_ entry: AIAnswerEntry, payload: CapturedPayload) {
+        streamingEntry = nil
         errorEntry = nil
         answerHistory.append(entry)
         snapshotCache[entry.id] = payload

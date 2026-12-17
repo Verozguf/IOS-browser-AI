@@ -32,6 +32,7 @@ struct FloatingAIOverlay: View {
     @State private var didCopy = false
     @State private var copyFeedbackID = UUID()
     @State private var isPulsing = false
+    @State private var isStreamDotPulsing = false
     @State private var showFollowUpInput = false
     @State private var followUpText = ""
     @FocusState private var isFollowUpFocused: Bool
@@ -88,8 +89,12 @@ struct FloatingAIOverlay: View {
             : .spring(response: 0.20, dampingFraction: 0.80)
     }
 
+    private var isStreaming: Bool {
+        isLoading && entry != nil
+    }
+
     private var showFooterRow: Bool {
-        guard let entry = entry, !entry.isError else { return false }
+        guard let entry = entry, !entry.isError, !isStreaming else { return false }
         return true
     }
 
@@ -99,7 +104,7 @@ struct FloatingAIOverlay: View {
     }
 
     private var activeTint: Color {
-        if isLoading {
+        if isLoading && entry == nil {
             return loadingProvider.accentColor
         }
         guard let entry = entry else { return .purple }
@@ -124,7 +129,7 @@ struct FloatingAIOverlay: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                if isLoading {
+                if isLoading && entry == nil {
                     loadingPill(in: geo.size)
                         .background(sizeReader)
                         .scaleEffect(isDragging ? 1.025 : 1.0)
@@ -217,13 +222,13 @@ struct FloatingAIOverlay: View {
     }
 
     private func activeCardSize(in container: CGSize) -> CGSize {
-        if !isLoading && entry != nil && !isShowingPill {
+        if entry != nil && !isShowingPill {
             return CGSize(
                 width: effectiveWidth(in: container),
                 height: effectiveBodyHeight(in: container) + chromeVerticalOverhead
             )
         }
-        if !isLoading && entry != nil && isShowingPill {
+        if entry != nil && isShowingPill {
             let maxPillW = min(max(80, container.width - 40), compactPillMode ? 148 : 236)
             return CGSize(
                 width: min(renderedCardSize.width, maxPillW),
@@ -453,7 +458,18 @@ struct FloatingAIOverlay: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
 
-                    if !compactPillMode {
+                    if isStreaming {
+                        Circle()
+                            .fill(tint)
+                            .frame(width: 5, height: 5)
+                            .opacity(isStreamDotPulsing ? 1.0 : 0.25)
+                            .animation(
+                                .easeInOut(duration: isLowPowerMode ? 0.9 : 0.65).repeatForever(autoreverses: true),
+                                value: isStreamDotPulsing
+                            )
+                            .onAppear { isStreamDotPulsing = true }
+                            .onDisappear { isStreamDotPulsing = false }
+                    } else if !compactPillMode {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundColor(.secondary)
@@ -462,13 +478,13 @@ struct FloatingAIOverlay: View {
             }
             .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.96))
 
-            Button(action: onClose) {
+            Button(action: isStreaming ? onCancel : onClose) {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: compactPillMode ? 13.5 : 16))
                     .foregroundColor(.secondary.opacity(0.75))
             }
             .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.86))
-            .accessibilityLabel("Закрити")
+            .accessibilityLabel(isStreaming ? "Зупинити" : "Закрити")
         }
         .padding(.horizontal, compactPillMode ? 8 : 11)
         .padding(.vertical, compactPillMode ? 5 : 7)
@@ -527,6 +543,19 @@ struct FloatingAIOverlay: View {
                                     .lineLimit(1)
                             }
 
+                            if isStreaming {
+                                Circle()
+                                    .fill(tint)
+                                    .frame(width: 6, height: 6)
+                                    .opacity(isStreamDotPulsing ? 1.0 : 0.25)
+                                    .animation(
+                                        .easeInOut(duration: isLowPowerMode ? 0.9 : 0.65).repeatForever(autoreverses: true),
+                                        value: isStreamDotPulsing
+                                    )
+                                    .onAppear { isStreamDotPulsing = true }
+                                    .onDisappear { isStreamDotPulsing = false }
+                            }
+
                             Spacer(minLength: 4)
                         }
                         .contentShape(Rectangle())
@@ -536,7 +565,7 @@ struct FloatingAIOverlay: View {
                             expandedEntryID = nil
                         }
 
-                        if !entry.isError {
+                        if !entry.isError && !isStreaming {
                             headerIconButton(
                                 systemName: didCopy ? "checkmark" : "doc.on.doc",
                                 tint: didCopy ? .green : .secondary,
@@ -559,12 +588,14 @@ struct FloatingAIOverlay: View {
                             }
                         }
 
-                        headerIconButton(
-                            systemName: "arrow.clockwise",
-                            tint: .secondary,
-                            label: "Повторити"
-                        ) {
-                            onRetry()
+                        if !isStreaming {
+                            headerIconButton(
+                                systemName: "arrow.clockwise",
+                                tint: .secondary,
+                                label: "Повторити"
+                            ) {
+                                onRetry()
+                            }
                         }
 
                         headerIconButton(
@@ -580,9 +611,13 @@ struct FloatingAIOverlay: View {
                         headerIconButton(
                             systemName: "xmark",
                             tint: .secondary,
-                            label: "Закрити"
+                            label: isStreaming ? "Зупинити" : "Закрити"
                         ) {
-                            onClose()
+                            if isStreaming {
+                                onCancel()
+                            } else {
+                                onClose()
+                            }
                         }
                     }
                     .padding(.horizontal, 10)

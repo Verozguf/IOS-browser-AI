@@ -437,6 +437,74 @@ final class AISettingsStore: ObservableObject {
         return nil
     }
 
+    // MARK: - 1-Tap Fast / Precision Mode
+
+    var isPrecisionMode: Bool {
+        let modelLower = activeRequestConfig.modelID.lowercased()
+        switch selectedProvider {
+        case .gemini:
+            return modelLower.contains("hydrogen") ||
+                modelLower.contains("neon") ||
+                modelLower.contains("carbon") ||
+                modelLower.contains("3.8-flash") ||
+                geminiThinkingLevel == .high
+        case .openai:
+            return !modelLower.contains("nano")
+        case .anthropic:
+            return modelLower.contains("sonnet") || modelLower.contains("opus")
+        case .groq:
+            return modelLower.contains("maverick")
+        case .openrouter:
+            return modelLower.contains("nemotron")
+        case .custom:
+            return imageQuality == .high
+        }
+    }
+
+    @discardableResult
+    func togglePrecisionMode() -> String {
+        let switchToPrecision = !isPrecisionMode
+        switch selectedProvider {
+        case .gemini:
+            if switchToPrecision {
+                setModelID("gemini-4-hydrogen", for: .gemini)
+                geminiThinkingLevel = .high
+                imageQuality = .balanced
+            } else {
+                setModelID("gemini-3.5-flash-lite", for: .gemini)
+                geminiThinkingLevel = .low
+                imageQuality = .fast
+            }
+        case .openai:
+            setModelID(switchToPrecision ? "gpt-5-mini" : "gpt-5-nano", for: .openai)
+            imageQuality = switchToPrecision ? .balanced : .fast
+        case .anthropic:
+            setModelID(switchToPrecision ? "claude-sonnet-5-5" : "claude-haiku-5-5", for: .anthropic)
+            imageQuality = switchToPrecision ? .balanced : .fast
+        case .groq:
+            setModelID(
+                switchToPrecision
+                    ? "meta-llama/llama-4-maverick-17b-128e-instruct"
+                    : "meta-llama/llama-4-scout-17b-16e-instruct",
+                for: .groq
+            )
+            imageQuality = switchToPrecision ? .balanced : .fast
+        case .openrouter:
+            setModelID(
+                switchToPrecision
+                    ? "nvidia/nemotron-3.5-super-vl:free"
+                    : "google/gemma-4-31b-it:free",
+                for: .openrouter
+            )
+            imageQuality = switchToPrecision ? .balanced : .fast
+        case .custom:
+            imageQuality = switchToPrecision ? .high : .fast
+        }
+
+        let badge = activeRequestConfig.badgeText
+        return switchToPrecision ? "Точно · \(badge)" : "Швидко · \(badge)"
+    }
+
     // MARK: - Bookmarks & Zoom
 
     @discardableResult

@@ -34,6 +34,8 @@ struct ContentView: View {
     @State private var showNotes = false
     @State private var isStealthActive = false
     @State private var lastStealthToggleAt: TimeInterval = 0
+    @State private var modeToastText: String?
+    @State private var modeToastToken = UUID()
 
     var body: some View {
         let lowPower = powerMonitor.isLowPowerMode
@@ -239,11 +241,46 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, alignment: .top)
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
+
+                if let toast = modeToastText, !isStealthActive {
+                    HStack(spacing: 6) {
+                        Image(systemName: aiSettings.isPrecisionMode ? "brain" : "bolt.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(aiSettings.isPrecisionMode ? aiSettings.selectedProvider.accentColor : .orange)
+                        Text(toast)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(.primary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(AdaptiveGlassBackground(isLowPowerMode: lowPower, style: .regular))
+                    .clipShape(Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(
+                                (aiSettings.isPrecisionMode ? aiSettings.selectedProvider.accentColor : Color.orange).opacity(0.35),
+                                lineWidth: 1
+                            )
+                    )
+                    .compositingGroup()
+                    .shadow(
+                        color: Color.black.opacity(lowPower ? 0.12 : 0.18),
+                        radius: lowPower ? 4 : 10,
+                        x: 0,
+                        y: lowPower ? 2 : 4
+                    )
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .allowsHitTesting(false)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
             .animation(powerMonitor.uiSpring, value: viewModel.clipboardSuggestion)
             .animation(powerMonitor.snappySpring, value: showQuickAsk)
             .animation(powerMonitor.snappySpring, value: showFindInPage)
             .animation(powerMonitor.uiSpring, value: showNotes)
+            .animation(powerMonitor.snappySpring, value: modeToastText)
             .animation(.easeInOut(duration: 0.18), value: isCroppingRegion)
             .animation(.easeInOut(duration: 0.16), value: isStealthActive)
             .fullScreenCover(isPresented: $showCameraPicker) {
@@ -267,6 +304,9 @@ struct ContentView: View {
                 },
                 onAnalyze: { triggerAIAnalysis() },
                 onConsensus: { triggerConsensus() },
+                onShowModeToast: { message in
+                    showModeToast(message)
+                },
                 onStartCrop: {
                     Haptics.light()
                     isEditingURL = false
@@ -418,6 +458,7 @@ struct ContentView: View {
         lastStealthToggleAt = Date().timeIntervalSince1970
         isCroppingRegion = false
         showQuickAsk = false
+        modeToastText = nil
         activeSheet = nil
         showCameraPicker = false
         viewModel.dismissClipboardSuggestion()
@@ -426,6 +467,20 @@ struct ContentView: View {
             isStealthActive = true
         }
         Haptics.light()
+    }
+
+    private func showModeToast(_ message: String) {
+        let token = UUID()
+        modeToastToken = token
+        withAnimation(powerMonitor.snappySpring) {
+            modeToastText = message
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.35) {
+            guard modeToastToken == token else { return }
+            withAnimation(.easeOut(duration: 0.2)) {
+                modeToastText = nil
+            }
+        }
     }
 
     private func exitStealthMode() {
@@ -1111,6 +1166,7 @@ private struct BottomActionBar: View {
     let onExpandTopBar: () -> Void
     let onAnalyze: () -> Void
     let onConsensus: () -> Void
+    let onShowModeToast: (String) -> Void
     let onStartCrop: () -> Void
     let onOpenQuickAsk: () -> Void
     let onOpenCamera: () -> Void
@@ -1221,6 +1277,11 @@ private struct BottomActionBar: View {
                 .transition(.opacity)
             }
 
+            if !isStealthActive {
+                quickModeButton
+                    .transition(.scale(scale: 0.82).combined(with: .opacity))
+            }
+
             reloadStealthButton
 
             Button(action: onOpenSettings) {
@@ -1257,6 +1318,99 @@ private struct BottomActionBar: View {
         )
         .animation(isLowPowerMode ? .easeOut(duration: 0.16) : .spring(response: 0.28, dampingFraction: 0.84), value: isTopBarCollapsed)
         .animation(.easeInOut(duration: 0.16), value: shouldDisguiseCenter)
+        .animation(.easeInOut(duration: 0.16), value: isStealthActive)
+    }
+
+    private var quickModeButton: some View {
+        let isPrecision = aiSettings.isPrecisionMode
+        let tint: Color = isPrecision ? activeProvider.accentColor : .orange
+
+        return Button(action: {
+            Haptics.selection()
+            let label = aiSettings.togglePrecisionMode()
+            onShowModeToast(label)
+        }) {
+            Image(systemName: isPrecision ? "brain" : "bolt.fill")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundColor(tint)
+                .frame(width: 32, height: 32)
+                .background(tint.opacity(0.14))
+                .clipShape(Circle())
+                .overlay(
+                    Circle()
+                        .stroke(tint.opacity(0.32), lineWidth: 0.9)
+                )
+        }
+        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.86))
+        .animation(isLowPowerMode ? .easeOut(duration: 0.14) : .spring(response: 0.24, dampingFraction: 0.78), value: isPrecision)
+        .contextMenu {
+            Button(action: {
+                Haptics.selection()
+                let label = aiSettings.togglePrecisionMode()
+                onShowModeToast(label)
+            }) {
+                Label(
+                    isPrecision ? "Перемкнути на Швидко" : "Перемкнути на Макс. точність",
+                    systemImage: isPrecision ? "bolt.fill" : "brain"
+                )
+            }
+
+            Divider()
+
+            Menu {
+                ForEach(AIPromptProfile.allCases) { profile in
+                    Button(action: {
+                        Haptics.selection()
+                        aiSettings.promptProfile = profile
+                        onShowModeToast("Профіль · \(profile.shortTitle)")
+                    }) {
+                        Label(
+                            profile.title,
+                            systemImage: aiSettings.promptProfile == profile ? "checkmark.circle.fill" : profile.iconName
+                        )
+                    }
+                }
+            } label: {
+                Label("Профіль: \(aiSettings.promptProfile.shortTitle)", systemImage: aiSettings.promptProfile.iconName)
+            }
+
+            Menu {
+                ForEach(CaptureMode.allCases) { mode in
+                    Button(action: {
+                        Haptics.selection()
+                        aiSettings.captureMode = mode
+                        onShowModeToast("Захоплення · \(mode.title)")
+                    }) {
+                        Label(
+                            mode.menuTitle,
+                            systemImage: aiSettings.captureMode == mode ? "checkmark.circle.fill" : mode.iconName
+                        )
+                    }
+                }
+            } label: {
+                Label("Захоплення: \(aiSettings.captureMode.title)", systemImage: aiSettings.captureMode.iconName)
+            }
+
+            if activeProvider == .gemini {
+                Menu {
+                    ForEach(GeminiThinkingLevel.allCases) { level in
+                        Button(action: {
+                            Haptics.selection()
+                            aiSettings.geminiThinkingLevel = level
+                            onShowModeToast("Мислення · \(level.title)")
+                        }) {
+                            Label(
+                                level.title,
+                                systemImage: aiSettings.geminiThinkingLevel == level ? "checkmark.circle.fill" : "brain"
+                            )
+                        }
+                    }
+                } label: {
+                    Label("Мислення: \(aiSettings.geminiThinkingLevel.title)", systemImage: "brain")
+                }
+            }
+        }
+        .accessibilityLabel(isPrecision ? "Режим точності (натисніть для швидкого режиму)" : "Швидкий режим (натисніть для режиму точності)")
     }
 
     private var reloadStealthButton: some View {

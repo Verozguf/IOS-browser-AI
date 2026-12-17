@@ -57,6 +57,7 @@ enum AIService {
         followUp: AIFollowUpContext? = nil,
         directQuestion: String? = nil,
         chatHistory: [AIChatTurn] = [],
+        stream: Bool = false,
         config: AIRequestConfig,
         pingTextOverride: String? = nil
     ) throws -> URLRequest {
@@ -69,6 +70,7 @@ enum AIService {
         }
 
         let isPing = pingTextOverride != nil
+        let useStream = stream && !isPing
         let hasImage = base64Image != nil
         let activeHistory: [AIChatTurn]
         if !isPing && config.chatMemoryEnabled && !chatHistory.isEmpty {
@@ -145,6 +147,7 @@ enum AIService {
                 model: model,
                 apiKey: key,
                 thinkingLevel: config.thinkingLevel,
+                stream: useStream,
                 isPing: isPing
             )
         case .anthropic:
@@ -154,6 +157,7 @@ enum AIService {
                 chatHistory: activeHistory,
                 model: model,
                 apiKey: key,
+                stream: useStream,
                 isPing: isPing
             )
         case .openrouter, .groq, .openai, .custom:
@@ -164,7 +168,8 @@ enum AIService {
                 prompt: prompt,
                 chatHistory: activeHistory,
                 model: model,
-                apiKey: key
+                apiKey: key,
+                stream: useStream
             )
         }
     }
@@ -304,11 +309,13 @@ enum AIService {
         model: String,
         apiKey: String,
         thinkingLevel: GeminiThinkingLevel,
+        stream: Bool,
         isPing: Bool
     ) throws -> URLRequest {
         let normalizedModel = model.hasPrefix("models/") ? String(model.dropFirst("models/".count)) : model
         let encodedModel = normalizedModel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? normalizedModel
-        let urlString = "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent"
+        let endpointSuffix = stream ? "streamGenerateContent?alt=sse" : "generateContent"
+        let urlString = "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):\(endpointSuffix)"
         guard let url = URL(string: urlString) else {
             throw AIServiceError.invalidURL
         }
@@ -357,6 +364,9 @@ enum AIService {
         request.httpMethod = "POST"
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if stream {
+            request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        }
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
@@ -369,7 +379,8 @@ enum AIService {
         prompt: String,
         chatHistory: [AIChatTurn],
         model: String,
-        apiKey: String
+        apiKey: String,
+        stream: Bool
     ) throws -> URLRequest {
         let endpointString: String
         if provider == .custom {
@@ -415,15 +426,21 @@ enum AIService {
             "content": messageContent
         ])
 
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": model,
             "messages": messages
         ]
+        if stream {
+            body["stream"] = true
+        }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if stream {
+            request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        }
         if !apiKey.isEmpty {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
@@ -441,6 +458,7 @@ enum AIService {
         chatHistory: [AIChatTurn],
         model: String,
         apiKey: String,
+        stream: Bool,
         isPing: Bool
     ) throws -> URLRequest {
         guard let urlString = AIProvider.anthropic.endpointURLString,
@@ -471,16 +489,22 @@ enum AIService {
             "content": contentBlocks
         ])
 
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": model,
             "max_tokens": isPing ? 64 : 1024,
             "messages": messages
         ]
+        if stream {
+            body["stream"] = true
+        }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if stream {
+            request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        }
         request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -585,12 +609,351 @@ enum AIService {
         return trimmed
     }
 
-    private static func cleanReasoningTags(_ text: String) -> String {
+    fileprivate static func cleanReasoningTags(_ text: String) -> String {
         let pattern = "(?s)<think>.*?</think>"
         guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
             return text
         }
         let range = NSRange(text.startIndex..., in: text)
         return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
+    }
+
+    fileprivate static func cleanStreamingVisibleText(_ raw: String) -> (visible: String, insideThink: Bool) {
+        var cleaned = cleanReasoningTags(raw)
+        var insideThink = false
+        if let openRange = cleaned.range(of: "<think>") {
+            cleaned = String(cleaned[..<openRange.lowerBound])
+            insideThink = true
+        }
+        while let first = cleaned.first, first == "\n" || first == "\r" || first == " " {
+            cleaned.removeFirst()
+        }
+        return (cleaned, insideThink)
+    }
+}
+
+/// Shared URLSessionDataDelegate-based SSE streaming client for iOS 15+.
+/// Buffers raw bytes until `\n` boundaries so multibyte UTF-8 Cyrillic characters
+/// are never split across TCP packets, and falls back to plain JSON parsing if a
+/// custom proxy responds without SSE framing.
+final class AIStreamClient: NSObject, URLSessionDataDelegate {
+    static let shared = AIStreamClient()
+
+    private final class StreamContext {
+        let provider: AIProvider
+        let onThinking: () -> Void
+        let onDelta: (String) -> Void
+        let onComplete: (Result<String, Error>) -> Void
+
+        var httpResponse: HTTPURLResponse?
+        var isEventStream = false
+        var rawBuffer = Data()
+        var lineBuffer = Data()
+        var accumulatedRawText = ""
+        var hasReceivedSSEEvent = false
+        var streamErrorMessage: String?
+        var didNotifyThinking = false
+        var lastEmittedText = ""
+        var lastEmitTime: CFAbsoluteTime = 0
+
+        init(
+            provider: AIProvider,
+            onThinking: @escaping () -> Void,
+            onDelta: @escaping (String) -> Void,
+            onComplete: @escaping (Result<String, Error>) -> Void
+        ) {
+            self.provider = provider
+            self.onThinking = onThinking
+            self.onDelta = onDelta
+            self.onComplete = onComplete
+        }
+    }
+
+    private let lock = NSLock()
+    private var contexts: [Int: StreamContext] = [:]
+    private let delegateQueue: OperationQueue
+    private lazy var session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 75
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: self, delegateQueue: delegateQueue)
+    }()
+
+    private override init() {
+        let queue = OperationQueue()
+        queue.name = "com.bypassbrowser.aistream"
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .userInitiated
+        self.delegateQueue = queue
+        super.init()
+    }
+
+    @discardableResult
+    func start(
+        request: URLRequest,
+        provider: AIProvider,
+        onThinking: @escaping () -> Void,
+        onDelta: @escaping (String) -> Void,
+        onComplete: @escaping (Result<String, Error>) -> Void
+    ) -> URLSessionDataTask {
+        let task = session.dataTask(with: request)
+        let context = StreamContext(
+            provider: provider,
+            onThinking: onThinking,
+            onDelta: onDelta,
+            onComplete: onComplete
+        )
+        lock.lock()
+        contexts[task.taskIdentifier] = context
+        lock.unlock()
+        task.resume()
+        return task
+    }
+
+    // MARK: - URLSessionDataDelegate
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        if let context = context(for: dataTask.taskIdentifier),
+           let http = response as? HTTPURLResponse {
+            context.httpResponse = http
+            let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+            context.isEventStream = (200...299).contains(http.statusCode) && contentType.contains("text/event-stream")
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard let context = context(for: dataTask.taskIdentifier) else { return }
+
+        let statusCode = context.httpResponse?.statusCode ?? 200
+        if !(200...299).contains(statusCode) {
+            if context.rawBuffer.count < 262_144 {
+                context.rawBuffer.append(data)
+            }
+            return
+        }
+
+        if !context.isEventStream && !context.hasReceivedSSEEvent && context.rawBuffer.count < 262_144 {
+            context.rawBuffer.append(data)
+        }
+
+        context.lineBuffer.append(data)
+        drainCompleteLines(in: context, forceFlush: false)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let context = removeContext(for: task.taskIdentifier) else { return }
+
+        if let error = error {
+            let nsError = error as NSError
+            if nsError.code == NSURLErrorCancelled {
+                DispatchQueue.main.async {
+                    context.onComplete(.failure(error))
+                }
+                return
+            }
+            DispatchQueue.main.async {
+                context.onComplete(.failure(AIServiceError.network(error)))
+            }
+            return
+        }
+
+        let statusCode = context.httpResponse?.statusCode ?? 200
+        if !(200...299).contains(statusCode) {
+            let result: Result<String, Error>
+            do {
+                _ = try AIService.parseResponse(
+                    data: context.rawBuffer,
+                    httpResponse: context.httpResponse,
+                    provider: context.provider
+                )
+                result = .failure(AIServiceError.httpError(statusCode))
+            } catch {
+                result = .failure(error)
+            }
+            DispatchQueue.main.async {
+                context.onComplete(result)
+            }
+            return
+        }
+
+        drainCompleteLines(in: context, forceFlush: true)
+
+        if let errMsg = context.streamErrorMessage, !errMsg.isEmpty {
+            DispatchQueue.main.async {
+                context.onComplete(.failure(AIServiceError.apiError(errMsg)))
+            }
+            return
+        }
+
+        if context.hasReceivedSSEEvent {
+            let finalText = AIService.cleanReasoningTags(context.accumulatedRawText)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !finalText.isEmpty {
+                DispatchQueue.main.async {
+                    context.onComplete(.success(finalText))
+                }
+                return
+            }
+        }
+
+        // Seamless fallback for non-SSE JSON responses (e.g. custom proxies)
+        if !context.rawBuffer.isEmpty {
+            let result: Result<String, Error>
+            do {
+                let text = try AIService.parseResponse(
+                    data: context.rawBuffer,
+                    httpResponse: context.httpResponse,
+                    provider: context.provider
+                )
+                result = .success(text)
+            } catch {
+                result = .failure(error)
+            }
+            DispatchQueue.main.async {
+                context.onComplete(result)
+            }
+            return
+        }
+
+        DispatchQueue.main.async {
+            context.onComplete(.failure(AIServiceError.emptyAnswer))
+        }
+    }
+
+    // MARK: - SSE Line Parser
+
+    private func context(for taskID: Int) -> StreamContext? {
+        lock.lock()
+        defer { lock.unlock() }
+        return contexts[taskID]
+    }
+
+    private func removeContext(for taskID: Int) -> StreamContext? {
+        lock.lock()
+        defer { lock.unlock() }
+        return contexts.removeValue(forKey: taskID)
+    }
+
+    private func drainCompleteLines(in context: StreamContext, forceFlush: Bool) {
+        let newlineByte: UInt8 = 0x0A
+        while let newlineIndex = context.lineBuffer.firstIndex(of: newlineByte) {
+            let lineData = context.lineBuffer.subdata(in: context.lineBuffer.startIndex..<newlineIndex)
+            let nextIndex = context.lineBuffer.index(after: newlineIndex)
+            context.lineBuffer.removeSubrange(context.lineBuffer.startIndex..<nextIndex)
+            processLineData(lineData, in: context)
+        }
+        if forceFlush && !context.lineBuffer.isEmpty {
+            let remaining = context.lineBuffer
+            context.lineBuffer.removeAll(keepingCapacity: false)
+            processLineData(remaining, in: context)
+        }
+    }
+
+    private func processLineData(_ data: Data, in context: StreamContext) {
+        guard var line = String(data: data, encoding: .utf8) else { return }
+        if line.hasSuffix("\r") {
+            line.removeLast()
+        }
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("data:") else { return }
+
+        context.hasReceivedSSEEvent = true
+        let payload = String(trimmed.dropFirst("data:".count)).trimmingCharacters(in: .whitespaces)
+        guard !payload.isEmpty, payload != "[DONE]" else { return }
+
+        guard let jsonData = payload.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
+            return
+        }
+
+        if let errorObj = json["error"] as? [String: Any],
+           let message = errorObj["message"] as? String,
+           !message.isEmpty {
+            context.streamErrorMessage = message
+            return
+        }
+
+        let (deltaText, isThinkingChunk) = extractDelta(from: json, provider: context.provider)
+
+        if isThinkingChunk && context.lastEmittedText.isEmpty && !context.didNotifyThinking {
+            context.didNotifyThinking = true
+            DispatchQueue.main.async {
+                context.onThinking()
+            }
+        }
+
+        guard let chunk = deltaText, !chunk.isEmpty else { return }
+        context.accumulatedRawText += chunk
+
+        let (visible, insideThink) = AIService.cleanStreamingVisibleText(context.accumulatedRawText)
+        if insideThink && visible.isEmpty && !context.didNotifyThinking {
+            context.didNotifyThinking = true
+            DispatchQueue.main.async {
+                context.onThinking()
+            }
+            return
+        }
+
+        guard !visible.isEmpty, visible != context.lastEmittedText else { return }
+        let now = CFAbsoluteTimeGetCurrent()
+        if context.lastEmittedText.isEmpty || (now - context.lastEmitTime) >= 0.055 {
+            context.lastEmittedText = visible
+            context.lastEmitTime = now
+            DispatchQueue.main.async {
+                context.onDelta(visible)
+            }
+        }
+    }
+
+    private func extractDelta(from json: [String: Any], provider: AIProvider) -> (text: String?, isThinking: Bool) {
+        switch provider {
+        case .gemini:
+            guard let candidates = json["candidates"] as? [[String: Any]],
+                  let content = candidates.first?["content"] as? [String: Any],
+                  let parts = content["parts"] as? [[String: Any]] else {
+                return (nil, false)
+            }
+            let hasThought = parts.contains { ($0["thought"] as? Bool) == true }
+            let visible = parts
+                .filter { ($0["thought"] as? Bool) != true }
+                .compactMap { $0["text"] as? String }
+                .joined()
+            return (visible.isEmpty ? nil : visible, hasThought && visible.isEmpty)
+
+        case .anthropic:
+            let eventType = json["type"] as? String
+            if eventType == "content_block_delta",
+               let delta = json["delta"] as? [String: Any] {
+                let deltaType = delta["type"] as? String
+                if deltaType == "text_delta" {
+                    return (delta["text"] as? String, false)
+                }
+                if deltaType == "thinking_delta" {
+                    return (nil, true)
+                }
+            }
+            return (nil, false)
+
+        case .openrouter, .groq, .openai, .custom:
+            guard let choices = json["choices"] as? [[String: Any]],
+                  let delta = choices.first?["delta"] as? [String: Any] else {
+                return (nil, false)
+            }
+            if let text = delta["content"] as? String, !text.isEmpty {
+                return (text, false)
+            }
+            if let reasoning = (delta["reasoning_content"] ?? delta["reasoning"]) as? String, !reasoning.isEmpty {
+                return (nil, true)
+            }
+            return (nil, false)
+        }
     }
 }
