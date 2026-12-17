@@ -243,6 +243,7 @@ struct FloatingAIOverlay: View {
             keepExpandedOnHistoryNav = false
         }
         .onChange(of: isImmersiveMode) { _ in
+            origin = nil
             manuallyMinimized = false
             expandedEntryID = nil
             keepExpandedOnHistoryNav = false
@@ -302,10 +303,11 @@ struct FloatingAIOverlay: View {
 
     private func activeCardSize(in container: CGSize) -> CGSize {
         if entry != nil && isShowingWhisper {
-            let maxWhisperW = min(max(80, container.width - 36), 216)
+            let maxWhisperW = min(max(120, container.width - 28), 300)
+            let maxWhisperH = min(max(80, container.height * 0.45), 240)
             return CGSize(
                 width: min(renderedCardSize.width, maxWhisperW),
-                height: min(renderedCardSize.height, 64)
+                height: min(renderedCardSize.height, maxWhisperH)
             )
         }
         if entry != nil && !isShowingPill {
@@ -532,22 +534,36 @@ struct FloatingAIOverlay: View {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    // MARK: - Ultra-Discreet Whisper Answer (Immersive Fullscreen)
+    private func whisperDisplayText(for entry: AIAnswerEntry) -> String {
+        let lines = entry.text
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        if entry.isConsensus {
+            let filtered = lines.filter { !$0.hasPrefix("✅") && !$0.hasPrefix("⚖️") && !$0.hasPrefix("▸") }
+            if !filtered.isEmpty {
+                return filtered.joined(separator: "\n")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: - Ultra-Discreet Whisper Answer (Immersive / In-Class)
 
     private func whisperAnswerView(entry: AIAnswerEntry, in container: CGSize) -> some View {
-        let preview = pillPreviewText(for: entry)
-        let maxW = min(max(90, container.width - 36), 216)
+        let text = whisperDisplayText(for: entry)
+        let maxW = min(max(120, container.width - 28), 300)
         let textAlpha = entry.isError ? max(0.10, whisperOpacity * 0.8) : whisperOpacity
-        let bgAlpha = min(0.28, whisperOpacity * 0.35)
+        let bgAlpha = min(0.06, whisperOpacity * 0.12)
 
-        return Text(preview)
+        return Text(text)
             .font(.system(size: CGFloat(whisperFontSize), weight: .light))
             .foregroundColor(Color.primary.opacity(textAlpha))
-            .lineLimit(3)
+            .lineLimit(12)
             .multilineTextAlignment(.leading)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .frame(maxWidth: maxW, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color(uiColor: .systemBackground).opacity(bgAlpha))
@@ -568,6 +584,7 @@ struct FloatingAIOverlay: View {
                 }
             }
             .highPriorityGesture(dragGesture(in: container))
+            .frame(maxWidth: maxW, alignment: .leading)
             .accessibilityLabel("Тиха відповідь (тап — сховати, утримання — розгорнути)")
     }
 

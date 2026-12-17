@@ -147,6 +147,14 @@ final class AISettingsStore: ObservableObject {
         didSet { defaults.set(workMode.rawValue, forKey: Keys.workMode) }
     }
 
+    @Published var themePreference: AppThemePreference {
+        didSet { defaults.set(themePreference.rawValue, forKey: Keys.themePreference) }
+    }
+
+    @Published var stealthClearAnswerEnabled: Bool {
+        didSet { defaults.set(stealthClearAnswerEnabled, forKey: Keys.stealthClearAnswerEnabled) }
+    }
+
     @Published var pageZoomPercent: Int {
         didSet { defaults.set(pageZoomPercent, forKey: Keys.pageZoomPercent) }
     }
@@ -199,6 +207,8 @@ final class AISettingsStore: ObservableObject {
         static let whisperAudioEnabled = "app_whisper_audio_enabled"
         static let whisperAudioVolume = "app_whisper_audio_volume"
         static let hideAISettingsEnabled = "app_hide_ai_settings"
+        static let themePreference = "app_theme_preference_v1"
+        static let stealthClearAnswerEnabled = "app_stealth_clear_answer_v1"
         static let pageZoomPercent = "browser_page_zoom"
         static let bookmarks = "browser_bookmarks_v1"
 
@@ -332,6 +342,12 @@ final class AISettingsStore: ObservableObject {
         let savedWorkMode = defaults.string(forKey: Keys.workMode)
             .flatMap(AppWorkMode.init(rawValue:)) ?? .atHome
         self.workMode = savedWorkMode
+
+        let savedTheme = defaults.string(forKey: Keys.themePreference)
+            .flatMap(AppThemePreference.init(rawValue:)) ?? .system
+        self.themePreference = savedTheme
+
+        self.stealthClearAnswerEnabled = defaults.bool(forKey: Keys.stealthClearAnswerEnabled)
 
         let savedZoom = defaults.object(forKey: Keys.pageZoomPercent) != nil
             ? defaults.integer(forKey: Keys.pageZoomPercent)

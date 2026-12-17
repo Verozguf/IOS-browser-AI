@@ -821,9 +821,31 @@ enum AppWorkMode: String, CaseIterable, Identifiable {
         case .atHome:
             return "Усі меню, кнопки ШІ, статус «ШІ думає», повні картки відповідей та підказки відкриті й зручно видимі."
         case .inClass:
-            return "Звичайний вигляд браузера без жодних кнопок ШІ (внизу лише нейтральна адреса сайту: 1 тап — тихий запит ШІ, свайп — зміна ШІ). Без плашки «ШІ думає», відповідь — «Шепіт», вібро-код або навушник. Кнопка ⤢ чи 2 пальці ховають і самі панелі."
+            return "Звичайний вигляд браузера без жодних кнопок ШІ (внизу лише нейтральна адреса: 1 тап — тихий ШІ, утримання — зміна ШІ; зверху свайп — зміна ШІ). Без плашки «ШІ думає», відповідь — «Шепіт», вібро-код або навушник."
         }
     }
 }
 
+enum AppThemePreference: String, CaseIterable, Identifiable {
+    case system
+    case dark
+    case light
 
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "Авто"
+        case .dark: return "Темна"
+        case .light: return "Світла"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .dark: return .dark
+        case .light: return .light
+        }
+    }
+}

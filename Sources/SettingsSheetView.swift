@@ -75,10 +75,8 @@ struct SettingsSheetView: View {
                     modelSection
                     promptAndAppearanceSection
                     immersiveWhisperSection
-                    bookmarksSection
                     browserAndDisplaySection
                 } else {
-                    bookmarksSection
                     neutralBrowserSection
                 }
                 versionSection
@@ -844,6 +842,18 @@ struct SettingsSheetView: View {
 
     private var browserAndDisplaySection: some View {
         Section(header: Text("Браузер і екран")) {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Тема інтерфейсу", systemImage: "circle.lefthalf.filled")
+                    .font(.system(size: 14, weight: .medium))
+                Picker("Тема інтерфейсу", selection: $aiSettings.themePreference) {
+                    ForEach(AppThemePreference.allCases) { theme in
+                        Text(theme.title).tag(theme)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            .padding(.vertical, 2)
+
             HStack {
                 Label("Масштаб сторінок", systemImage: "textformat.size.larger")
                     .font(.system(size: 14, weight: .medium))
@@ -985,6 +995,16 @@ struct SettingsSheetView: View {
                     Label("У стелсі ховати всі панелі", systemImage: "rectangle.expand.vertical")
                         .font(.system(size: 14, weight: .medium))
                     Text("Разом зі стелсом прибирає і верхню, і нижню панелі — лишається лише чиста сторінка. Вихід: 3 пальці або утримання по центру знизу.")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Toggle(isOn: $aiSettings.stealthClearAnswerEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Чистий вихід у Stealth", systemImage: "trash.circle")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("При вході в Stealth одразу стирає останню відповідь із «Шепоту», щоб навіть при затисканні кута нічого не показувалось.")
                         .font(.system(size: 11.5))
                         .foregroundColor(.secondary)
                 }
@@ -1217,7 +1237,7 @@ struct SettingsSheetView: View {
                     .padding(.vertical, 3)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color(uiColor: .systemBackground).opacity(min(0.28, aiSettings.whisperOpacity * 0.35)))
+                            .fill(Color(uiColor: .systemBackground).opacity(min(0.06, aiSettings.whisperOpacity * 0.12)))
                     )
             }
             .padding(.vertical, 2)
@@ -1237,6 +1257,18 @@ struct SettingsSheetView: View {
     /// Clean disguised browser-only settings shown when Hidden Settings Mode is locked.
     private var neutralBrowserSection: some View {
         Section(header: Text("Браузер і екран")) {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Тема інтерфейсу", systemImage: "circle.lefthalf.filled")
+                    .font(.system(size: 14, weight: .medium))
+                Picker("Тема інтерфейсу", selection: $aiSettings.themePreference) {
+                    ForEach(AppThemePreference.allCases) { theme in
+                        Text(theme.title).tag(theme)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            .padding(.vertical, 2)
+
             HStack {
                 Label("Масштаб сторінок", systemImage: "textformat.size.larger")
                     .font(.system(size: 14, weight: .medium))

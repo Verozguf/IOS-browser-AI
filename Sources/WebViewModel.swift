@@ -113,17 +113,8 @@ final class WebViewModel: ObservableObject {
     private var findDebounceWorkItem: DispatchWorkItem?
 
     init() {
-        let initialSite: BookmarkSite
-        if let data = UserDefaults.standard.data(forKey: "browser_bookmarks_v1"),
-           let decoded = try? JSONDecoder().decode([BookmarkSite].self, from: data),
-           let first = decoded.first {
-            initialSite = first
-        } else {
-            initialSite = .naurok
-        }
-
-        let startURL = URL(string: initialSite.urlString) ?? URL(string: "https://naurok.com.ua/test/join")!
-        let firstTab = BrowserTab(initialURL: startURL, title: initialSite.title)
+        let startURL = URL(string: "https://www.google.com")!
+        let firstTab = BrowserTab(initialURL: startURL, title: "Google")
         self.tabs = [firstTab]
         self.activeTabID = firstTab.id
         self.currentURL = startURL

@@ -447,6 +447,12 @@ struct BypassWebView: UIViewRepresentable {
             viewModel.handleTabLoadingChange(isLoading: false, estimatedProgress: 1.0, for: tabID)
         }
 
+        // Auto-recover if iOS terminates WebContent under memory pressure (prevents permanent blank white screen)
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            webView.scrollView.refreshControl?.endRefreshing()
+            webView.reload()
+        }
+
         // MARK: - JavaScript Dialog Support
         func webView(
             _ webView: WKWebView,

@@ -79,7 +79,6 @@ struct ContentView: View {
             if !isTopBarCollapsed && !isImmersiveMode {
                 TopBrowserBar(
                     viewModel: viewModel,
-                    bookmarks: aiSettings.bookmarks,
                     isLowPowerMode: lowPower,
                     isStealthActive: isPrivacyShieldActive || isInClassMode,
                     desktopModeEnabled: aiSettings.desktopModeEnabled,
@@ -95,6 +94,10 @@ struct ContentView: View {
                     },
                     onEnterImmersive: {
                         enterImmersiveMode(showHint: true)
+                    },
+                    onStepProvider: { delta in
+                        guard !isPrivacyShieldActive && !viewModel.isLoadingAI else { return }
+                        stepSelectedProvider(by: delta)
                     },
                     onCollapse: {
                         withAnimation(powerMonitor.uiSpring) {
@@ -352,6 +355,9 @@ struct ContentView: View {
                             .allowsHitTesting(false)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .onDisappear {
+                        isPeekingWhisper = false
+                    }
                 }
 
                 if isImmersiveMode {
@@ -556,6 +562,7 @@ struct ContentView: View {
             if mode == .inClass {
                 isCroppingRegion = false
                 showQuickAsk = false
+                showNotes = false
                 viewModel.dismissClipboardSuggestion()
                 captureAutoSolveBaseline()
                 scheduleNextAutoSolvePollIfNeeded()
@@ -664,6 +671,7 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in
             handleDeviceShake()
         }
+        .preferredColorScheme(aiSettings.themePreference.colorScheme)
     }
 
     private func handleDeviceShake() {
@@ -841,6 +849,10 @@ struct ContentView: View {
         activeSheet = nil
         showCameraPicker = false
         viewModel.dismissClipboardSuggestion()
+        if aiSettings.stealthClearAnswerEnabled {
+            isPeekingWhisper = false
+            viewModel.dismissAnswer()
+        }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         let shouldHideChrome = aiSettings.stealthHideAllChrome && !isImmersiveMode
         withAnimation(.easeInOut(duration: 0.16)) {
@@ -1177,7 +1189,6 @@ private struct ImmersiveEdgeHandle: View {
 
 private struct TopBrowserBar: View {
     @ObservedObject var viewModel: WebViewModel
-    let bookmarks: [BookmarkSite]
     let isLowPowerMode: Bool
     let isStealthActive: Bool
     let desktopModeEnabled: Bool
@@ -1187,15 +1198,11 @@ private struct TopBrowserBar: View {
     let onToggleDesktopMode: () -> Void
     let onOpenFindInPage: () -> Void
     let onEnterImmersive: () -> Void
+    let onStepProvider: (Int) -> Void
     let onCollapse: () -> Void
 
     @FocusState private var isAddressFieldFocused: Bool
-    @Namespace private var siteNamespace
     @Namespace private var tabNamespace
-
-    private var activeBookmark: BookmarkSite? {
-        viewModel.activeBookmark(in: bookmarks)
-    }
 
     var body: some View {
         VStack(spacing: 7) {
@@ -1214,42 +1221,39 @@ private struct TopBrowserBar: View {
                     tabCountButton
                         .transition(.scale(scale: 0.85).combined(with: .opacity))
 
-                    Button(action: {
-                        onEnterImmersive()
-                    }) {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.primary.opacity(0.78))
-                            .frame(width: 36, height: 36)
-                            .background(Color(uiColor: .secondarySystemFill))
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(LumaGlassRim(cornerRadius: 12))
-                    }
-                    .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.88))
-                    .contextMenu {
-                        Button(action: onEnterImmersive) {
-                            Label("Повний екран (сховати панелі)", systemImage: "arrow.up.left.and.arrow.down.right")
-                        }
+                    if !isStealthActive {
                         Button(action: {
-                            Haptics.light()
-                            onCollapse()
+                            onEnterImmersive()
                         }) {
-                            Label("Сховати лише верхню панель", systemImage: "chevron.up")
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(.primary.opacity(0.78))
+                                .frame(width: 36, height: 36)
+                                .background(Color(uiColor: .secondarySystemFill))
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(LumaGlassRim(cornerRadius: 12))
                         }
+                        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.88))
+                        .contextMenu {
+                            Button(action: onEnterImmersive) {
+                                Label("Повний екран (сховати панелі)", systemImage: "arrow.up.left.and.arrow.down.right")
+                            }
+                            Button(action: {
+                                Haptics.light()
+                                onCollapse()
+                            }) {
+                                Label("Сховати лише верхню панель", systemImage: "chevron.up")
+                            }
+                        }
+                        .accessibilityLabel("Повний екран без панелей")
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
                     }
-                    .accessibilityLabel("Повний екран без панелей")
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
             }
 
-            if !isEditingURL {
-                quickSitesRow
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
-
-                if isTabStripExpanded {
-                    tabStripRow
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
+            if !isEditingURL && isTabStripExpanded {
+                tabStripRow
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .padding(.horizontal, 12)
@@ -1269,6 +1273,7 @@ private struct TopBrowserBar: View {
         .animation(isLowPowerMode ? .easeOut(duration: 0.14) : .spring(response: 0.26, dampingFraction: 0.84), value: isTabStripExpanded)
         .animation(isLowPowerMode ? .easeOut(duration: 0.14) : .spring(response: 0.24, dampingFraction: 0.84), value: viewModel.tabs.count)
         .animation(isLowPowerMode ? .easeOut(duration: 0.14) : .spring(response: 0.22, dampingFraction: 0.86), value: viewModel.activeTabID)
+        .animation(.easeInOut(duration: 0.16), value: isStealthActive)
         .onChange(of: isAddressFieldFocused) { focused in
             if !focused && isEditingURL {
                 isEditingURL = false
@@ -1332,19 +1337,6 @@ private struct TopBrowserBar: View {
                         viewModel.addTab(url: URL(string: "https://gemini.google.com"), title: "Gemini")
                     }) {
                         Label("Нова вкладка (Gemini)", systemImage: "sparkles")
-                    }
-                }
-
-                Divider()
-
-                ForEach(bookmarks) { site in
-                    Button(action: {
-                        Haptics.selection()
-                        if let url = URL(string: site.urlString) {
-                            viewModel.addTab(url: url, title: site.title)
-                        }
-                    }) {
-                        Label("Відкрити \(site.title)", systemImage: site.iconName)
                     }
                 }
             } else {
@@ -1560,6 +1552,16 @@ private struct TopBrowserBar: View {
                 accent: isEditingURL ? .accentColor : nil
             )
         )
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 22)
+                .onEnded { value in
+                    guard !isEditingURL else { return }
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) > abs(dy) * 1.3, abs(dx) >= 28 else { return }
+                    onStepProvider(dx < 0 ? 1 : -1)
+                }
+        )
         .contextMenu {
             Button(action: onOpenFindInPage) {
                 Label("Знайти на сторінці", systemImage: "magnifyingglass")
@@ -1583,83 +1585,6 @@ private struct TopBrowserBar: View {
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private var quickSitesRow: some View {
-        if bookmarks.count <= 2 {
-            HStack(spacing: 4) {
-                ForEach(bookmarks) { site in
-                    bookmarkPill(site: site, fillWidth: true)
-                }
-            }
-            .padding(3)
-            .background(Color(uiColor: .secondarySystemFill))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(LumaGlassRim(cornerRadius: 12))
-            .animation(isLowPowerMode ? .easeOut(duration: 0.14) : .spring(response: 0.28, dampingFraction: 0.82), value: activeBookmark?.id)
-        } else {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(bookmarks) { site in
-                        bookmarkPill(site: site, fillWidth: false)
-                    }
-                }
-                .padding(.vertical, 1)
-            }
-            .animation(isLowPowerMode ? .easeOut(duration: 0.14) : .spring(response: 0.28, dampingFraction: 0.82), value: activeBookmark?.id)
-        }
-    }
-
-    private func bookmarkPill(site: BookmarkSite, fillWidth: Bool) -> some View {
-        let isSelected = activeBookmark?.id == site.id
-
-        return Button(action: {
-            Haptics.selection()
-            viewModel.load(site: site)
-        }) {
-            HStack(spacing: 5) {
-                Image(systemName: site.iconName)
-                    .font(.system(size: 11.5, weight: .semibold))
-                Text(site.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-            }
-            .foregroundColor(isSelected ? .white : .primary.opacity(0.88))
-            .padding(.horizontal, fillWidth ? 8 : 13)
-            .frame(maxWidth: fillWidth ? .infinity : nil)
-            .frame(height: 30)
-            .background(
-                ZStack {
-                    if isSelected {
-                        RoundedRectangle(cornerRadius: 9.5, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [site.accentColor, site.accentColor.opacity(0.82)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
-                                    .stroke(Color.white.opacity(0.28), lineWidth: 0.6)
-                            )
-                            .shadow(
-                                color: site.accentColor.opacity(isLowPowerMode ? 0.14 : 0.30),
-                                radius: isLowPowerMode ? 2 : 6,
-                                x: 0,
-                                y: isLowPowerMode ? 1 : 2
-                            )
-                            .matchedGeometryEffect(id: "activeSitePill", in: siteNamespace)
-                    } else if !fillWidth {
-                        RoundedRectangle(cornerRadius: 9.5, style: .continuous)
-                            .fill(Color(uiColor: .secondarySystemFill))
-                            .overlay(LumaGlassRim(cornerRadius: 9.5))
-                    }
-                }
-            )
-        }
-        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.96))
     }
 
     private func startEditing() {
@@ -1818,9 +1743,11 @@ private struct BottomActionBar: View {
                 .offset(x: isStealthActive ? 0 : swipeOffset * 0.6, y: isStealthActive ? stealthExitOffset : verticalSwipeOffset)
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
-                .onLongPressGesture(minimumDuration: 0.55) {
+                .onLongPressGesture(minimumDuration: 0.45) {
                     if isStealthActive {
                         onExitStealth()
+                    } else if !viewModel.isLoadingAI {
+                        onStepProvider(1)
                     }
                 }
                 .onTapGesture {
@@ -1834,7 +1761,7 @@ private struct BottomActionBar: View {
                 .highPriorityGesture(disguisedCenterSwipeGesture)
                 .transition(.opacity)
             } else {
-                // Center swipeable AI switcher + downward stealth hide trigger («Вдома» mode)
+                // Center swipeable AI switcher («Вдома» mode)
                 VStack(spacing: 4) {
                     aiTriggerButton
                         .offset(x: swipeOffset, y: verticalSwipeOffset)
@@ -1888,7 +1815,7 @@ private struct BottomActionBar: View {
         )
         .padding(.horizontal, 10)
         .padding(.top, 4)
-        .padding(.bottom, 4)
+        .padding(.bottom, 12)
         .background(
             Color(uiColor: .systemBackground)
                 .opacity(isLowPowerMode ? 1.0 : 0.92)
@@ -1902,7 +1829,7 @@ private struct BottomActionBar: View {
 
     /// Unified drag gesture for the neutral center address pill:
     /// - In Stealth: swipe up to exit Stealth.
-    /// - In «На уроці»: swipe left/right to switch AI silently, swipe down to enter Stealth.
+    /// - In «На уроці»: swipe left/right to switch AI silently (no downward swipe into iPhone Home Bar).
     private var disguisedCenterSwipeGesture: some Gesture {
         DragGesture(minimumDistance: 16)
             .onChanged { value in
@@ -1921,25 +1848,9 @@ private struct BottomActionBar: View {
                     return
                 }
 
-                if swipeAxis == .none {
-                    if abs(dy) > abs(dx) * 1.2 {
-                        swipeAxis = .vertical
-                    } else if abs(dx) >= abs(dy) * 1.2 {
-                        swipeAxis = .horizontal
-                    } else {
-                        return
-                    }
-                }
-                switch swipeAxis {
-                case .horizontal:
-                    swipeOffset = min(max(dx * 0.30, -14), 14)
-                case .vertical:
-                    if dy > 0 {
-                        verticalSwipeOffset = min(dy * 0.35, 11)
-                    }
-                case .none:
-                    break
-                }
+                guard abs(dx) >= abs(dy) * 1.25 else { return }
+                swipeAxis = .horizontal
+                swipeOffset = min(max(dx * 0.30, -14), 14)
             }
             .onEnded { value in
                 if isStealthActive {
@@ -1967,20 +1878,13 @@ private struct BottomActionBar: View {
                         verticalSwipeOffset = 0
                     }
                 }
-                switch finishedAxis {
-                case .horizontal:
+                if finishedAxis == .horizontal {
                     let dx = value.translation.width
                     if dx <= -24 {
                         onStepProvider(1)
                     } else if dx >= 24 {
                         onStepProvider(-1)
                     }
-                case .vertical:
-                    if value.translation.height >= stealthSwipeThreshold || value.predictedEndTranslation.height >= 46 {
-                        onEnterStealth()
-                    }
-                case .none:
-                    break
                 }
             }
     }
