@@ -376,7 +376,7 @@ final class WebViewModel: ObservableObject {
             return
         }
 
-        pasteboard.detectPatterns(for: [.probableWebURL, .number]) { [weak self] result in
+        pasteboard.detectPatterns(for: [\.probableWebURL, \.number]) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self,
                       self.lastCheckedPasteboardChangeCount == changeCount,
@@ -385,9 +385,9 @@ final class WebViewModel: ObservableObject {
                 }
                 switch result {
                 case .success(let patterns):
-                    if patterns.contains(.probableWebURL) {
+                    if patterns.contains(\.probableWebURL) {
                         self.clipboardSuggestion = .webURL
-                    } else if patterns.contains(.number), self.isOnJoinCodePlatform {
+                    } else if patterns.contains(\.number), self.isOnJoinCodePlatform {
                         self.clipboardSuggestion = .joinCode
                     } else {
                         self.clipboardSuggestion = nil

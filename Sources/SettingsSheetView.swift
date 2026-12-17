@@ -271,7 +271,7 @@ struct SettingsSheetView: View {
             return "Резервні моделі Gemini + ще \(count) провайдер(и). Сам обходить 503 та ліміти 429."
         }
         if count == 0 {
-            return "Додайте ще один ключ (наприклад, Groq або OpenRouter), щоб при 503 / 429 запит йшов на запасний ШІ."
+            return "Додайте ще один ключ (наприклад, DeepSeek, Groq або OpenRouter), щоб при 503 / 429 запит йшов на запасний ШІ."
         }
         return "Готових запасних провайдерів: \(count). Переключиться сам при ліміті чи збої."
     }
@@ -701,7 +701,7 @@ struct SettingsSheetView: View {
                                 Button(action: {
                                     Haptics.selection()
                                     withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
-                                        aiSettings.addBookmark(template)
+                                        _ = aiSettings.addBookmark(template)
                                     }
                                 }) {
                                     HStack(spacing: 5) {
