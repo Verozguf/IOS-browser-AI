@@ -291,13 +291,21 @@ struct ContentView: View {
                 if isImmersiveMode {
                     ImmersiveEdgeHandle(
                         isStealthActive: isPrivacyShieldActive,
-                        allowStealthLongPressExit: immersiveEnteredByStealth,
+                        isLoadingAI: viewModel.isLoadingAI,
                         isLowPowerMode: lowPower,
+                        onSilentAI: {
+                            guard !viewModel.isLoadingAI else { return }
+                            triggerAIAnalysis()
+                        },
                         onShowMenus: {
                             exitImmersiveMode()
                         },
-                        onSilentAI: {
-                            triggerAIAnalysis()
+                        onStepProvider: { delta in
+                            guard !viewModel.isLoadingAI else { return }
+                            stepSelectedProvider(by: delta)
+                        },
+                        onStealthSilentAI: {
+                            triggerAIOnCleanPage()
                         },
                         onExitStealth: {
                             exitStealthMode()
@@ -523,7 +531,7 @@ struct ContentView: View {
         if showHint && !isStealthActive {
             showModeToast(
                 icon: "arrow.up.left.and.arrow.down.right",
-                message: "Повний екран · лінія знизу або 2 пальці",
+                message: "Тап знизу — ШІ · 2 пальці — меню",
                 useAccentTint: true
             )
         }
@@ -537,6 +545,29 @@ struct ContentView: View {
             isTopBarCollapsed = false
         }
         Haptics.selection()
+    }
+
+    private func triggerAIOnCleanPage() {
+        guard !viewModel.isLoadingAI else { return }
+        if isStealthActive {
+            lastStealthToggleAt = Date().timeIntervalSince1970
+            immersiveEnteredByStealth = false
+            withAnimation(.easeInOut(duration: 0.14)) {
+                isStealthActive = false
+            }
+        }
+        triggerAIAnalysis()
+    }
+
+    private func stepSelectedProvider(by delta: Int) {
+        let ordered = aiSettings.orderedProviders
+        guard !ordered.isEmpty, let index = ordered.firstIndex(of: aiSettings.selectedProvider) else { return }
+        let nextIndex = (index + delta + ordered.count) % ordered.count
+        let nextProvider = ordered[nextIndex]
+        aiSettings.selectedProvider = nextProvider
+        Haptics.selection()
+        let badge = aiSettings.requestConfig(for: nextProvider).badgeText
+        showModeToast(icon: nextProvider.iconName, message: "\(nextProvider.displayName) · \(badge)", useAccentTint: true)
     }
 
     private func toggleStealthMode(debounce: TimeInterval) {
@@ -754,57 +785,87 @@ private struct ClipboardSuggestionBanner: View {
 
 private struct ImmersiveEdgeHandle: View {
     let isStealthActive: Bool
-    let allowStealthLongPressExit: Bool
+    let isLoadingAI: Bool
     let isLowPowerMode: Bool
-    let onShowMenus: () -> Void
     let onSilentAI: () -> Void
+    let onShowMenus: () -> Void
+    let onStepProvider: (Int) -> Void
+    let onStealthSilentAI: () -> Void
     let onExitStealth: () -> Void
 
     @State private var isPressed = false
+    @State private var swipeOffset: CGFloat = 0
 
     var body: some View {
         if isStealthActive {
-            if allowStealthLongPressExit {
-                // Completely invisible safety escape when Stealth hides both bars
-                Color.clear
-                    .frame(width: 110, height: 30)
-                    .contentShape(Rectangle())
-                    .onLongPressGesture(minimumDuration: 0.55) {
-                        onExitStealth()
-                    }
-                    .padding(.bottom, 2)
-            }
+            // Completely invisible bottom-center zone in Stealth:
+            // double-tap asks selected AI right on the clean page (no menus);
+            // long-press exits Stealth.
+            Color.clear
+                .frame(width: 120, height: 34)
+                .contentShape(Rectangle())
+                .onLongPressGesture(minimumDuration: 0.55) {
+                    onExitStealth()
+                }
+                .onTapGesture(count: 2) {
+                    onStealthSilentAI()
+                }
+                .padding(.bottom, 2)
         } else {
             ZStack {
                 Capsule()
-                    .fill(Color.primary.opacity(isPressed ? 0.38 : 0.16))
-                    .frame(width: isPressed ? 44 : 34, height: 3.5)
+                    .fill(Color.primary.opacity(isPressed ? 0.42 : (isLoadingAI ? 0.34 : 0.16)))
+                    .frame(width: isPressed ? 44 : (isLoadingAI ? 42 : 34), height: 3.5)
                     .overlay(
                         Capsule()
                             .stroke(Color(uiColor: .systemBackground).opacity(0.32), lineWidth: 0.5)
                     )
+                    .offset(x: swipeOffset)
                     .animation(
                         isLowPowerMode ? .easeOut(duration: 0.12) : .spring(response: 0.22, dampingFraction: 0.78),
                         value: isPressed
                     )
+                    .animation(.easeInOut(duration: 0.18), value: isLoadingAI)
             }
-            .frame(width: 92, height: 28)
+            .frame(width: 112, height: 30)
             .contentShape(Rectangle())
             .onLongPressGesture(
-                minimumDuration: 0.38,
+                minimumDuration: 0.42,
                 pressing: { pressing in
                     isPressed = pressing
                 },
                 perform: {
-                    onSilentAI()
+                    onShowMenus()
                 }
             )
             .onTapGesture {
-                onShowMenus()
+                onSilentAI()
             }
+            .highPriorityGesture(providerHorizontalSwipe)
             .padding(.bottom, 3)
-            .accessibilityLabel("Показати меню (утримання — тихий запит ШІ)")
+            .accessibilityLabel("Запитати вибраний ШІ (утримання — показати меню, свайп — змінити ШІ)")
         }
+    }
+
+    private var providerHorizontalSwipe: some Gesture {
+        DragGesture(minimumDistance: 20)
+            .onChanged { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard abs(dx) > abs(dy) * 1.25 else { return }
+                swipeOffset = min(max(dx * 0.28, -14), 14)
+            }
+            .onEnded { value in
+                defer {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                        swipeOffset = 0
+                    }
+                }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard abs(dx) > abs(dy) * 1.25, abs(dx) >= 24 else { return }
+                onStepProvider(dx < 0 ? 1 : -1)
+            }
     }
 }
 
